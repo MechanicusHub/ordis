@@ -174,7 +174,7 @@ folio-chat/
 - 用户消息放在 `<div class="plain">` 内，全部 HTML 转义后输出，CSS 使用 `white-space: pre-wrap` 保留换行。
 - 助手消息用 pulldown-cmark 渲染，启用表格、删除线、任务列表。原始 HTML 事件一律转义成文本输出。
 - 链接只允许 `http:`、`https:`、`mailto:` 与 `#` 开头，其他协议降级为纯文本。
-- 表单为 `<form method="post" action="/chat/<id>"><textarea name="message"></textarea><button type="submit">发送</button></form>`，无任何脚本。
+- 表单为 `<form method="post" action="/chat/<id>"><input type="text" name="message"><input type="submit" value="发送"></form>`，单行输入，无任何脚本。
 - 样式内联在单个 `<style>` 标签，包含窄栏宽度、等宽字体、`prefers-color-scheme` 深浅色。
 - 页面文案用中文，代码与注释用英文。
 

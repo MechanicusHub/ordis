@@ -308,16 +308,16 @@ fn render_page(app: &App, session: &Session, error: Option<&str>, draft: Option<
         escape_html(&session.meta.id)
     ));
     out.push_str(&format!(
-        "<textarea name=\"message\" rows=\"6\" placeholder=\"输入问题\">{}</textarea>\n",
+        "<input type=\"text\" name=\"message\" placeholder=\"输入问题\" value=\"{}\">\n",
         escape_html(draft.unwrap_or(""))
     ));
-    out.push_str("<button type=\"submit\">发送</button>\n</form>\n");
+    out.push_str("<input type=\"submit\" value=\"发送\">\n</form>\n");
     out.push_str("<p id=\"bottom\" class=\"bottom\"></p>\n");
     out.push_str("</body>\n</html>\n");
     out
 }
 
-const STYLE: &str = "<style>\n:root { color-scheme: light dark; }\nbody { max-width: 46rem; margin: 0 auto; padding: 1rem; font-family: system-ui, sans-serif; line-height: 1.6; }\nheader h1 { font-size: 1.3rem; margin-bottom: 0.2rem; }\n.meta { color: #666; font-size: 0.9rem; margin-top: 0; }\n.msg { margin: 1.2rem 0; padding: 0.2rem 0 0.2rem 0.8rem; border-left: 3px solid #999; }\n.msg.user { border-left-color: #3b7ddd; }\n.role { font-size: 0.8rem; color: #666; }\n.plain { white-space: pre-wrap; font-family: ui-monospace, monospace; }\n.body pre { overflow-x: auto; padding: 0.6rem; background: rgba(127, 127, 127, 0.15); }\n.body code { font-family: ui-monospace, monospace; }\n.error { color: #c00; border: 1px solid #c00; padding: 0.6rem; }\nform { margin-top: 1.5rem; }\ntextarea { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; }\nbutton { margin-top: 0.5rem; padding: 0.4rem 1.2rem; font: inherit; }\n</style>\n";
+const STYLE: &str = "<style>\n:root { color-scheme: light dark; }\nbody { max-width: 46rem; margin: 0 auto; padding: 1rem; font-family: system-ui, sans-serif; line-height: 1.6; }\nheader h1 { font-size: 1.3rem; margin-bottom: 0.2rem; }\n.meta { color: #666; font-size: 0.9rem; margin-top: 0; }\n.msg { margin: 1.2rem 0; padding: 0.2rem 0 0.2rem 0.8rem; border-left: 3px solid #999; }\n.msg.user { border-left-color: #3b7ddd; }\n.role { font-size: 0.8rem; color: #666; }\n.plain { white-space: pre-wrap; font-family: ui-monospace, monospace; }\n.body pre { overflow-x: auto; padding: 0.6rem; background: rgba(127, 127, 127, 0.15); }\n.body code { font-family: ui-monospace, monospace; }\n.error { color: #c00; border: 1px solid #c00; padding: 0.6rem; }\nform { margin-top: 1.5rem; }\ninput[type=\"text\"] { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; }\ninput[type=\"submit\"] { margin-top: 0.5rem; padding: 0.4rem 1.2rem; font: inherit; }\n</style>\n";
 
 fn error_page(app: &App, title: &str, message: &str) -> String {
     let mut out = String::new();

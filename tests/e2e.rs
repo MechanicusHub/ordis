@@ -210,7 +210,9 @@ fn creates_session_and_renders_form() {
     let page = get(&agent, &format!("{}/chat/{}", base, id));
     assert_eq!(page.status, 200);
     assert!(page.body.contains("<form method=\"post\""));
-    assert!(page.body.contains("name=\"message\""));
+    assert!(page.body.contains("<input type=\"text\" name=\"message\""));
+    assert!(page.body.contains("<input type=\"submit\" value=\"发送\">"));
+    assert!(!page.body.contains("<textarea"));
     assert!(page.body.contains("deepseek-chat"));
     assert!(!page.body.contains("<script"));
 
@@ -505,6 +507,7 @@ fn renders_empty_draft_without_calling_provider() {
 
     let reply = post(&agent, &format!("{}/chat/{}", base, id), "   ");
     assert_eq!(reply.status, 200);
+    assert!(reply.body.contains("value=\"   \""));
     assert!(mock.recorded().is_empty());
 
     let _ = fs::remove_dir_all(&dir);
