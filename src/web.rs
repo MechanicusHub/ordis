@@ -7,9 +7,7 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 use crate::chat::{ChatError, Client};
 use crate::config::Settings;
-use crate::session::{
-    is_valid_id, new_session_id, Session, SessionError, Store, Turn, Role,
-};
+use crate::session::{is_valid_id, new_session_id, Role, Session, SessionError, Store, Turn};
 
 type HttpResponse = Response<std::io::Cursor<Vec<u8>>>;
 
@@ -46,12 +44,7 @@ pub fn serve(server: Server, app: Arc<App>) {
 
 fn handle(app: &App, request: &mut Request) -> HttpResponse {
     let method = request.method().clone();
-    let url = request
-        .url()
-        .split('?')
-        .next()
-        .unwrap_or("")
-        .to_string();
+    let url = request.url().split('?').next().unwrap_or("").to_string();
     if url == "/" {
         return match method {
             Method::Get => create_session(app),
@@ -112,7 +105,14 @@ fn get_session(app: &App, id: &str) -> HttpResponse {
 fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
     let trimmed_content_type = content_type(request);
     if !trimmed_content_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
-        return html_page(415, error_page(app, "请求格式不支持", "表单必须以 application/x-www-form-urlencoded 提交。"));
+        return html_page(
+            415,
+            error_page(
+                app,
+                "请求格式不支持",
+                "表单必须以 application/x-www-form-urlencoded 提交。",
+            ),
+        );
     }
     if let Some(length) = content_length(request) {
         if length > app.settings.max_message_bytes {
@@ -167,7 +167,10 @@ fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
                 app.settings.provider.name.as_str(),
                 error_summary(&error)
             );
-            return html_page(502, render_page(app, &session, Some(&banner), Some(&message)));
+            return html_page(
+                502,
+                render_page(app, &session, Some(&banner), Some(&message)),
+            );
         }
     };
 
@@ -259,12 +262,7 @@ fn decode_component(value: &str) -> Result<String, ()> {
         .map_err(|_| ())
 }
 
-fn render_page(
-    app: &App,
-    session: &Session,
-    error: Option<&str>,
-    draft: Option<&str>,
-) -> String {
+fn render_page(app: &App, session: &Session, error: Option<&str>, draft: Option<&str>) -> String {
     let mut out = String::new();
     out.push_str("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n");
     out.push_str("<meta charset=\"utf-8\">\n");
@@ -281,10 +279,7 @@ fn render_page(
     ));
     out.push_str("</header>\n");
     if let Some(error) = error {
-        out.push_str(&format!(
-            "<p class=\"error\">{}</p>\n",
-            escape_html(error)
-        ));
+        out.push_str(&format!("<p class=\"error\">{}</p>\n", escape_html(error)));
     }
     out.push_str("<main>\n");
     for turn in &session.turns {
@@ -366,8 +361,11 @@ fn not_found(message: &str) -> HttpResponse {
 }
 
 fn method_not_allowed() -> HttpResponse {
-    html_page(405, error_page_body("请求方法不支持", "该地址只接受 GET 与 POST。"))
-        .with_header(header("Allow", "GET, POST"))
+    html_page(
+        405,
+        error_page_body("请求方法不支持", "该地址只接受 GET 与 POST。"),
+    )
+    .with_header(header("Allow", "GET, POST"))
 }
 
 fn bad_request(app: &App, message: &str) -> HttpResponse {
@@ -375,7 +373,10 @@ fn bad_request(app: &App, message: &str) -> HttpResponse {
 }
 
 fn payload_too_large(app: &App) -> HttpResponse {
-    html_page(413, error_page(app, "内容过长", "提交的问题超过了配置的长度上限。"))
+    html_page(
+        413,
+        error_page(app, "内容过长", "提交的问题超过了配置的长度上限。"),
+    )
 }
 
 fn server_error(message: &str) -> HttpResponse {

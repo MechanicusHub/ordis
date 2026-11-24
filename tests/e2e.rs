@@ -47,11 +47,14 @@ impl MockProvider {
                     .find(|header| header.field.equiv("Authorization"))
                     .map(|header| header.value.as_str().to_string())
                     .unwrap_or_default();
-                thread_requests.lock().expect("requests lock").push(Recorded {
-                    path: request.url().to_string(),
-                    authorization,
-                    body: parsed,
-                });
+                thread_requests
+                    .lock()
+                    .expect("requests lock")
+                    .push(Recorded {
+                        path: request.url().to_string(),
+                        authorization,
+                        body: parsed,
+                    });
                 let response = if thread_fail.load(Ordering::SeqCst) {
                     Response::from_string(String::from("{\"error\":\"boom\"}"))
                         .with_status_code(StatusCode(500))
@@ -153,12 +156,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn settings(
-    data_dir: PathBuf,
-    provider: ProviderName,
-    base_url: &str,
-    model: &str,
-) -> Settings {
+fn settings(data_dir: PathBuf, provider: ProviderName, base_url: &str, model: &str) -> Settings {
     Settings {
         listen: "127.0.0.1:0".to_string(),
         data_dir,
@@ -272,8 +270,14 @@ fn sends_full_history_on_second_turn() {
     let agent = agent();
     let id = create_session(&agent, &base);
 
-    assert_eq!(post(&agent, &format!("{}/chat/{}", base, id), "first").status, 303);
-    assert_eq!(post(&agent, &format!("{}/chat/{}", base, id), "second").status, 303);
+    assert_eq!(
+        post(&agent, &format!("{}/chat/{}", base, id), "first").status,
+        303
+    );
+    assert_eq!(
+        post(&agent, &format!("{}/chat/{}", base, id), "second").status,
+        303
+    );
 
     let recorded = mock.recorded();
     assert_eq!(recorded.len(), 2);
@@ -299,8 +303,14 @@ fn keeps_sessions_isolated() {
     let second = create_session(&agent, &base);
     assert_ne!(first, second);
 
-    assert_eq!(post(&agent, &format!("{}/chat/{}", base, first), "alpha").status, 303);
-    assert_eq!(post(&agent, &format!("{}/chat/{}", base, second), "beta").status, 303);
+    assert_eq!(
+        post(&agent, &format!("{}/chat/{}", base, first), "alpha").status,
+        303
+    );
+    assert_eq!(
+        post(&agent, &format!("{}/chat/{}", base, second), "beta").status,
+        303
+    );
 
     let recorded = mock.recorded();
     let second_messages = recorded[1].body["messages"].as_array().expect("messages");
@@ -318,7 +328,12 @@ fn restores_history_after_restart() {
     let agent = agent();
     let id = create_session(&agent, &first_base);
     assert_eq!(
-        post(&agent, &format!("{}/chat/{}", first_base, id), "remember me").status,
+        post(
+            &agent,
+            &format!("{}/chat/{}", first_base, id),
+            "remember me"
+        )
+        .status,
         303
     );
 
@@ -344,7 +359,10 @@ fn switches_provider_from_config() {
     let agent = agent();
     let id = create_session(&agent, &base);
 
-    assert_eq!(post(&agent, &format!("{}/chat/{}", base, id), "hi").status, 303);
+    assert_eq!(
+        post(&agent, &format!("{}/chat/{}", base, id), "hi").status,
+        303
+    );
 
     let recorded = mock.recorded();
     assert_eq!(recorded[0].path, "/v1/chat/completions");
@@ -383,7 +401,11 @@ fn serializes_concurrent_posts() {
     let store = Store::new(dir.clone());
     let session = store.load(&id).expect("load").expect("session");
     assert_eq!(session.turns.len(), 4);
-    let contents: Vec<&str> = session.turns.iter().map(|turn| turn.content.as_str()).collect();
+    let contents: Vec<&str> = session
+        .turns
+        .iter()
+        .map(|turn| turn.content.as_str())
+        .collect();
     assert!(contents.contains(&"one"));
     assert!(contents.contains(&"two"));
     assert_eq!(mock.recorded().len(), 2);

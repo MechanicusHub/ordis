@@ -83,14 +83,16 @@ impl From<std::io::Error> for SessionError {
 }
 
 pub fn is_valid_id(id: &str) -> bool {
-    id.len() == SESSION_ID_LEN && id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    id.len() == SESSION_ID_LEN
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 pub fn new_session_id() -> Result<String, SessionError> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|error| {
-        SessionError::Clock(format!("cannot read random bytes: {}", error))
-    })?;
+    getrandom::fill(&mut bytes)
+        .map_err(|error| SessionError::Clock(format!("cannot read random bytes: {}", error)))?;
     let mut id = String::with_capacity(SESSION_ID_LEN);
     for byte in bytes {
         id.push_str(&format!("{:02x}", byte));
@@ -143,7 +145,9 @@ pub fn parse_session(id: &str, text: &str) -> Result<Session, SessionError> {
                 index += 1;
             }
             if index >= lines.len() {
-                return Err(SessionError::Parse("unterminated content fence".to_string()));
+                return Err(SessionError::Parse(
+                    "unterminated content fence".to_string(),
+                ));
             }
             let content = lines[start..index].join("\n");
             turns.push(Turn { role, content });
@@ -277,19 +281,17 @@ impl Store {
     }
 
     pub fn lock_for(&self, id: &str) -> Arc<Mutex<()>> {
-        let mut locks = self.locks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut locks = self
+            .locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         locks
             .entry(id.to_string())
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone()
     }
 
-    pub fn create(
-        &self,
-        id: &str,
-        provider: &str,
-        model: &str,
-    ) -> Result<Session, SessionError> {
+    pub fn create(&self, id: &str, provider: &str, model: &str) -> Result<Session, SessionError> {
         if !is_valid_id(id) {
             return Err(SessionError::Parse(format!("invalid session id: {}", id)));
         }
@@ -435,7 +437,11 @@ mod tests {
         let dir = temp_dir("store");
         let store = Store::new(dir.clone());
         let session = store
-            .create("0123456789abcdef0123456789abcdef", "deepseek", "deepseek-chat")
+            .create(
+                "0123456789abcdef0123456789abcdef",
+                "deepseek",
+                "deepseek-chat",
+            )
             .expect("create");
         assert_eq!(session.turns.len(), 0);
         assert!(session.meta.created.ends_with('Z'));

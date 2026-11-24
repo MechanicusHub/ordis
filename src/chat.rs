@@ -97,11 +97,7 @@ impl fmt::Display for ChatError {
 
 impl std::error::Error for ChatError {}
 
-fn build_messages(
-    history: &[Turn],
-    user_message: &str,
-    system_prompt: Option<&str>,
-) -> Vec<Value> {
+fn build_messages(history: &[Turn], user_message: &str, system_prompt: Option<&str>) -> Vec<Value> {
     let mut messages = Vec::with_capacity(history.len() + 2);
     if let Some(prompt) = system_prompt {
         messages.push(json!({ "role": "system", "content": prompt }));

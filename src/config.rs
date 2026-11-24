@@ -163,8 +163,8 @@ pub fn load(cli_config: Option<&Path>, cli_listen: Option<&str>) -> Result<Setti
             error
         ))
     })?;
-    let mut settings = parse(&text)
-        .map_err(|error| ConfigError::new(format!("{}: {}", path.display(), error)))?;
+    let mut settings =
+        parse(&text).map_err(|error| ConfigError::new(format!("{}: {}", path.display(), error)))?;
     if let Some(listen) = cli_listen {
         settings.listen = listen.to_string();
     }
@@ -269,7 +269,10 @@ pub fn parse(text: &str) -> Result<Settings, ConfigError> {
 fn require_non_empty(value: Option<String>, key: &str) -> Result<String, ConfigError> {
     match value {
         Some(value) if !value.trim().is_empty() => Ok(value),
-        _ => Err(ConfigError::new(format!("{} is required and must not be empty", key))),
+        _ => Err(ConfigError::new(format!(
+            "{} is required and must not be empty",
+            key
+        ))),
     }
 }
 
@@ -362,7 +365,10 @@ model = "deepseek-chat"
     fn parses_minimal_config_with_defaults() {
         let settings = parse(&base_toml()).expect("valid config");
         assert_eq!(settings.listen, "127.0.0.1:9000");
-        assert_eq!(settings.data_dir, PathBuf::from("/var/tmp/folio-chat-sessions"));
+        assert_eq!(
+            settings.data_dir,
+            PathBuf::from("/var/tmp/folio-chat-sessions")
+        );
         assert_eq!(settings.provider.name, ProviderName::DeepSeek);
         assert_eq!(settings.provider.base_url, DEFAULT_DEEPSEEK_BASE_URL);
         assert_eq!(settings.provider.model, "deepseek-chat");
