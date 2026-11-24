@@ -82,6 +82,7 @@ folio-chat/
 - `active_provider` 不是 `deepseek` 或 `openrouter` 时退出码 2。
 - 生效 provider 对应的 `api_key` 与 `model` 必须非空，未生效 provider 的段落可以整体省略。
 - `base_url` 必须是 `https`；仅当主机为 `127.0.0.1`、`localhost` 或 `[::1]` 时允许 `http`，用于本地 mock。
+- `api_key`、`model`、`base_url` 不得包含控制字符与空白字符，避免破坏请求头与会话文件结构。
 - `data_dir` 不是绝对路径时退出码 2；目录不存在时在启动阶段创建，创建失败退出码 2。
 - 所有配置错误都在 stderr 指明具体键名和期望取值。
 
