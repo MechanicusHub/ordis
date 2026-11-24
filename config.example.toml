@@ -1,0 +1,27 @@
+# folio-chat configuration example.
+# Copy this file to ${XDG_CONFIG_HOME}/folio-chat/config.toml and fill in the keys.
+
+listen = "127.0.0.1:8080"
+
+# Session files are stored here.
+# Defaults to ${XDG_DATA_HOME}/folio-chat/sessions.
+# The path must be absolute.
+# data_dir = "/home/you/.local/share/folio-chat/sessions"
+
+# Switch the backend by changing this value and restarting the service.
+active_provider = "deepseek"
+
+[deepseek]
+base_url = "https://api.deepseek.com"
+model = "deepseek-chat"
+api_key = "replace-with-your-deepseek-key"
+
+[openrouter]
+base_url = "https://openrouter.ai/api/v1"
+model = "deepseek/deepseek-chat-v3-0324:free"
+api_key = "replace-with-your-openrouter-key"
+
+[chat]
+timeout_secs = 120
+max_message_bytes = 32768
+# system_prompt = "You are a concise assistant."
