@@ -7,7 +7,10 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 use crate::chat::{ChatError, Client};
 use crate::config::Settings;
-use crate::session::{is_valid_id, new_session_id, Role, Session, SessionError, Store, Turn};
+use crate::session::{
+    format_minute, is_valid_id, new_session_id, Role, Session, SessionEntry, SessionError, Store,
+    Turn,
+};
 
 type HttpResponse = Response<std::io::Cursor<Vec<u8>>>;
 
@@ -48,6 +51,12 @@ fn handle(app: &App, request: &mut Request) -> HttpResponse {
     if url == "/" {
         return match method {
             Method::Get => create_session(app),
+            _ => method_not_allowed(),
+        };
+    }
+    if url == "/sessions" {
+        return match method {
+            Method::Get => list_sessions(app),
             _ => method_not_allowed(),
         };
     }
@@ -93,7 +102,7 @@ fn create_session(app: &App) -> HttpResponse {
 
 fn get_session(app: &App, id: &str) -> HttpResponse {
     match app.store.load(id) {
-        Ok(Some(session)) => html_page(200, render_page(app, &session, None, None)),
+        Ok(Some(session)) => html_page(200, render_page(app, &session, None)),
         Ok(None) => not_found("会话不存在。"),
         Err(error) => {
             eprintln!("cannot load session {}: {}", id, error);
@@ -151,7 +160,7 @@ fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
     };
 
     if trimmed.is_empty() {
-        return html_page(200, render_page(app, &session, None, Some(&message)));
+        return html_page(200, render_page(app, &session, None));
     }
 
     let answer = match app.client.complete(
@@ -167,10 +176,7 @@ fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
                 app.settings.provider.name.as_str(),
                 error_summary(&error)
             );
-            return html_page(
-                502,
-                render_page(app, &session, Some(&banner), Some(&message)),
-            );
+            return html_page(502, render_page(app, &session, Some(&banner)));
         }
     };
 
@@ -262,7 +268,73 @@ fn decode_component(value: &str) -> Result<String, ()> {
         .map_err(|_| ())
 }
 
-fn render_page(app: &App, session: &Session, error: Option<&str>, draft: Option<&str>) -> String {
+fn list_sessions(app: &App) -> HttpResponse {
+    match app.store.list() {
+        Ok(entries) => html_page(200, render_sessions_page(&entries)),
+        Err(error) => {
+            eprintln!("cannot list sessions: {}", error);
+            server_error("无法读取会话目录，请查看服务端日志。")
+        }
+    }
+}
+
+fn render_sessions_page(entries: &[SessionEntry]) -> String {
+    let mut out = String::new();
+    out.push_str("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n");
+    out.push_str("<meta charset=\"utf-8\">\n");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    out.push_str("<title>folio-chat</title>\n");
+    out.push_str(STYLE);
+    out.push_str("</head>\n<body>\n<header>\n");
+    out.push_str("<h1>folio-chat</h1>\n");
+    out.push_str("<p class=\"nav\"><a href=\"/\">新会话</a></p>\n");
+    out.push_str("</header>\n<main>\n");
+    if entries.is_empty() {
+        out.push_str("<p>还没有会话。</p>\n");
+    } else {
+        out.push_str("<ul class=\"sessions\">\n");
+        for entry in entries {
+            let stamp = format_minute(entry.modified());
+            match entry {
+                SessionEntry::Session(summary) => {
+                    let snippet = summary
+                        .first_user_message
+                        .as_deref()
+                        .map(|text| summarize(text, 40))
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or_else(|| "暂无提问".to_string());
+                    out.push_str(&format!(
+                        "<li><a href=\"/chat/{}\">{} · {} / {} · {} 条 · {}</a></li>\n",
+                        escape_html(&summary.id),
+                        escape_html(&stamp),
+                        escape_html(&summary.provider),
+                        escape_html(&summary.model),
+                        summary.turns,
+                        escape_html(&snippet)
+                    ));
+                }
+                SessionEntry::Broken { id, .. } => {
+                    let short: String = id.chars().take(8).collect();
+                    out.push_str(&format!(
+                        "<li class=\"broken\">{} · {} · 无法读取</li>\n",
+                        escape_html(&stamp),
+                        escape_html(&short)
+                    ));
+                }
+            }
+        }
+        out.push_str("</ul>\n");
+    }
+    out.push_str("</main>\n</body>\n</html>\n");
+    out
+}
+
+fn summarize(text: &str, limit: usize) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&normalized, limit)
+}
+
+fn render_page(app: &App, session: &Session, error: Option<&str>) -> String {
     let mut out = String::new();
     out.push_str("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n");
     out.push_str("<meta charset=\"utf-8\">\n");
@@ -277,6 +349,7 @@ fn render_page(app: &App, session: &Session, error: Option<&str>, draft: Option<
         escape_html(app.settings.provider.name.as_str()),
         escape_html(&app.settings.provider.model)
     ));
+    out.push_str("<p class=\"nav\"><a href=\"/sessions\">会话列表</a></p>\n");
     out.push_str("</header>\n");
     if let Some(error) = error {
         out.push_str(&format!("<p class=\"error\">{}</p>\n", escape_html(error)));
@@ -285,8 +358,7 @@ fn render_page(app: &App, session: &Session, error: Option<&str>, draft: Option<
     for turn in &session.turns {
         match turn.role {
             Role::User => {
-                out.push_str("<article class=\"msg user\">\n");
-                out.push_str("<div class=\"role\">你</div>\n");
+                out.push_str("<article class=\"user\">\n");
                 out.push_str(&format!(
                     "<div class=\"plain\">{}</div>\n",
                     escape_html(&turn.content)
@@ -294,8 +366,7 @@ fn render_page(app: &App, session: &Session, error: Option<&str>, draft: Option<
                 out.push_str("</article>\n");
             }
             Role::Assistant => {
-                out.push_str("<article class=\"msg assistant\">\n");
-                out.push_str("<div class=\"role\">助手</div>\n");
+                out.push_str("<article class=\"assistant\">\n");
                 out.push_str("<div class=\"body\">");
                 out.push_str(&render_markdown(&turn.content));
                 out.push_str("</div>\n</article>\n");
@@ -307,17 +378,33 @@ fn render_page(app: &App, session: &Session, error: Option<&str>, draft: Option<
         "<form method=\"post\" action=\"/chat/{}\">\n",
         escape_html(&session.meta.id)
     ));
-    out.push_str(&format!(
-        "<input type=\"text\" name=\"message\" placeholder=\"输入问题\" value=\"{}\">\n",
-        escape_html(draft.unwrap_or(""))
-    ));
+    out.push_str("<textarea name=\"message\" rows=\"1\"></textarea>\n");
     out.push_str("<input type=\"submit\" value=\"发送\">\n</form>\n");
     out.push_str("<p id=\"bottom\" class=\"bottom\"></p>\n");
     out.push_str("</body>\n</html>\n");
     out
 }
 
-const STYLE: &str = "<style>\n:root { color-scheme: light dark; }\nbody { max-width: 46rem; margin: 0 auto; padding: 1rem; font-family: system-ui, sans-serif; line-height: 1.6; }\nheader h1 { font-size: 1.3rem; margin-bottom: 0.2rem; }\n.meta { color: #666; font-size: 0.9rem; margin-top: 0; }\n.msg { margin: 1.2rem 0; padding: 0.2rem 0 0.2rem 0.8rem; border-left: 3px solid #999; }\n.msg.user { border-left-color: #3b7ddd; }\n.role { font-size: 0.8rem; color: #666; }\n.plain { white-space: pre-wrap; font-family: ui-monospace, monospace; }\n.body pre { overflow-x: auto; padding: 0.6rem; background: rgba(127, 127, 127, 0.15); }\n.body code { font-family: ui-monospace, monospace; }\n.error { color: #c00; border: 1px solid #c00; padding: 0.6rem; }\nform { margin-top: 1.5rem; }\ninput[type=\"text\"] { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; }\ninput[type=\"submit\"] { margin-top: 0.5rem; padding: 0.4rem 1.2rem; font: inherit; }\n</style>\n";
+const STYLE: &str = r#"<style>
+:root { color-scheme: light dark; }
+body { max-width: 46rem; margin: 0 auto; padding: 1rem; font-family: system-ui, sans-serif; line-height: 1.6; }
+header h1 { font-size: 1.3rem; margin-bottom: 0.2rem; }
+.meta { color: #666; font-size: 0.9rem; margin-top: 0; }
+.nav { margin: 0.4rem 0 1rem; }
+article.user { margin: 1rem 0; padding: 0.2rem 0 0.2rem 0.8rem; border-left: 3px solid #888; background: rgba(127, 127, 127, 0.08); }
+article.user .plain { white-space: pre-wrap; font-family: ui-monospace, monospace; }
+article.assistant { margin: 1rem 0; }
+article.assistant .body pre { overflow-x: auto; padding: 0.6rem; background: rgba(127, 127, 127, 0.15); }
+article.assistant .body code { font-family: ui-monospace, monospace; }
+.error { color: #c00; border: 1px solid #c00; padding: 0.6rem; }
+ul.sessions { padding-left: 1.2rem; }
+ul.sessions li { margin: 0.4rem 0; }
+li.broken { color: #666; }
+form { margin-top: 1.5rem; }
+textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; resize: none; }
+input[type="submit"] { margin-top: 0.5rem; padding: 0.4rem 1.2rem; font: inherit; }
+</style>
+"#;
 
 fn error_page(app: &App, title: &str, message: &str) -> String {
     let mut out = String::new();

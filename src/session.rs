@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
@@ -53,6 +54,50 @@ pub struct SessionMeta {
 pub struct Session {
     pub meta: SessionMeta,
     pub turns: Vec<Turn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSummary {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+    pub turns: usize,
+    pub first_user_message: Option<String>,
+    pub modified: SystemTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionEntry {
+    Session(SessionSummary),
+    Broken { id: String, modified: SystemTime },
+}
+
+impl SessionEntry {
+    pub fn modified(&self) -> SystemTime {
+        match self {
+            SessionEntry::Session(summary) => summary.modified,
+            SessionEntry::Broken { modified, .. } => *modified,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            SessionEntry::Session(summary) => &summary.id,
+            SessionEntry::Broken { id, .. } => id,
+        }
+    }
+}
+
+pub fn format_minute(timestamp: SystemTime) -> String {
+    let value = OffsetDateTime::from(timestamp);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        value.year(),
+        u8::from(value.month()),
+        value.day(),
+        value.hour(),
+        value.minute()
+    )
 }
 
 #[derive(Debug)]
@@ -344,6 +389,56 @@ impl Store {
         File::open(&self.dir)?.sync_all()?;
         Ok(())
     }
+
+    pub fn list(&self) -> Result<Vec<SessionEntry>, SessionError> {
+        let mut entries = Vec::new();
+        for item in fs::read_dir(&self.dir)? {
+            let item = item?;
+            let path = item.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let Some(id) = file_name.strip_suffix(".md") else {
+                continue;
+            };
+            if !is_valid_id(id) {
+                continue;
+            }
+            let modified = item.metadata()?.modified()?;
+            let session = fs::read(&path)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|text| parse_session(id, &text).ok());
+            match session {
+                Some(session) => entries.push(SessionEntry::Session(SessionSummary {
+                    id: session.meta.id.clone(),
+                    provider: session.meta.provider.clone(),
+                    model: session.meta.model.clone(),
+                    turns: session.turns.len(),
+                    first_user_message: session
+                        .turns
+                        .iter()
+                        .find(|turn| turn.role == Role::User)
+                        .map(|turn| turn.content.clone()),
+                    modified,
+                })),
+                None => entries.push(SessionEntry::Broken {
+                    id: id.to_string(),
+                    modified,
+                }),
+            }
+        }
+        entries.sort_by(|left, right| {
+            right
+                .modified()
+                .cmp(&left.modified())
+                .then_with(|| left.id().cmp(right.id()))
+        });
+        Ok(entries)
+    }
 }
 
 #[cfg(test)]
@@ -460,6 +555,48 @@ mod tests {
             .expect("session exists");
         assert_eq!(loaded, updated);
         assert!(!dir.join(format!("{}.md.tmp", updated.meta.id)).exists());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn lists_sessions_newest_first_with_broken_entries() {
+        let dir = temp_dir("list");
+        let store = Store::new(dir.clone());
+        let first_id = "11111111111111111111111111111111";
+        let second_id = "22222222222222222222222222222222";
+        store.create(first_id, "deepseek", "m1").expect("first");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        store.create(second_id, "openrouter", "m2").expect("second");
+
+        let mut session = store.load(second_id).expect("load").expect("exists");
+        session.turns.push(Turn {
+            role: Role::User,
+            content: "hello".to_string(),
+        });
+        store.save(&session).expect("save");
+
+        let entries = store.list().expect("list");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id(), second_id);
+        assert_eq!(entries[1].id(), first_id);
+        match &entries[0] {
+            SessionEntry::Session(summary) => {
+                assert_eq!(summary.turns, 1);
+                assert_eq!(summary.first_user_message.as_deref(), Some("hello"));
+            }
+            SessionEntry::Broken { .. } => panic!("expected a readable session"),
+        }
+
+        let broken_id = "33333333333333333333333333333333";
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(store.path_for(broken_id), "broken").expect("broken file");
+        fs::write(dir.join("notes.txt"), "ignored").expect("unrelated file");
+
+        let entries = store.list().expect("list");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].id(), broken_id);
+        assert!(matches!(entries[0], SessionEntry::Broken { .. }));
+        assert!(!format_minute(SystemTime::now()).is_empty());
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 

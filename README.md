@@ -9,6 +9,7 @@
 - 普通 HTML 表单提交问题，文本浏览器同样可用。
 - 同一会话连续提问，服务端把完整历史发给模型。
 - 每个会话一个 Markdown 文件，直接用文本编辑器可读可改。
+- 会话列表页按最近使用时间倒序，点一下切换历史会话。
 - 会话由 URL 中的 Session ID 识别，保存 URL 即可回到历史。
 - DeepSeek 与 OpenRouter 通过配置文件切换，模型可改。
 - API Key 只存在于服务端配置与发往 provider 的请求头。
@@ -71,7 +72,7 @@ cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/folio-chat/config.toml
 ./target/release/folio-chat --config ~/.config/folio-chat/config.toml --listen 127.0.0.1:8080
 ```
 
-启动后输出监听的地址、provider 与 model，不输出 API Key。浏览器打开 `http://127.0.0.1:8080/`，服务端会新建会话并跳转到 `/chat/<session_id>`。
+启动后输出监听的地址、provider 与 model，不输出 API Key。浏览器打开 `http://127.0.0.1:8080/`，服务端会新建会话并跳转到 `/chat/<session_id>`。打开 `http://127.0.0.1:8080/sessions` 可以按最近使用时间查看并切换历史会话。
 
 ## 数据文件
 

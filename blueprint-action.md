@@ -143,6 +143,7 @@ folio-chat/
 | 方法与路径 | 行为 |
 |---|---|
 | `GET /` | 新建 Session，返回 `303` 到 `/chat/<id>` |
+| `GET /sessions` | 返回会话列表页 |
 | `GET /chat/<id>` | 返回该会话页面；ID 非法或文件不存在返回 `404` 页面 |
 | `POST /chat/<id>` | 解码表单并完成一轮对话，成功后返回 `303` 到 `/chat/<id>#bottom` |
 | 其他路径 | `404` 页面 |
@@ -170,11 +171,12 @@ folio-chat/
 ## 11. 页面
 
 - 响应头固定为 `Content-Type: text/html; charset=utf-8`、`Cache-Control: no-store`、`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'`。
-- 页面结构：会话 ID 与当前 provider、model 的页头；按时间顺序排列的消息区；提交表单；页尾锚点 `id="bottom"`。
-- 用户消息放在 `<div class="plain">` 内，全部 HTML 转义后输出，CSS 使用 `white-space: pre-wrap` 保留换行。
+- 页面结构：会话 ID 与当前 provider、model 的页头，页头带"会话列表"链接；按时间顺序排列的消息区；提交表单；页尾锚点 `id="bottom"`。
+- 用户消息放在 `<article class="user">` 内，全部 HTML 转义后输出，左侧竖线、等宽字体、`white-space: pre-wrap`；助手消息放在 `<article class="assistant">` 内，普通正文样式。两种消息不使用"你""助手"等文字标签，只靠结构与字体区分。
 - 助手消息用 pulldown-cmark 渲染，启用表格、删除线、任务列表。原始 HTML 事件一律转义成文本输出。
 - 链接只允许 `http:`、`https:`、`mailto:` 与 `#` 开头，其他协议降级为纯文本。
-- 表单为 `<form method="post" action="/chat/<id>"><input type="text" name="message"><input type="submit" value="发送"></form>`，单行输入，无任何脚本。
+- 表单为 `<form method="post" action="/chat/<id>"><textarea name="message" rows="1"></textarea><input type="submit" value="发送"></form>`，单行输入，无 placeholder，不保留上次草稿，无任何脚本。
+- 会话列表页按文件最后修改时间倒序排列，每行显示最后更新时间、provider 与 model、消息条数、首条用户消息前 40 个字符，整行链接到 `/chat/<id>`；无法解析的文件单独显示为"无法读取"且不带链接；空目录显示"还没有会话"；页头带"新会话"链接指向 `/`。
 - 样式内联在单个 `<style>` 标签，包含窄栏宽度、等宽字体、`prefers-color-scheme` 深浅色。
 - 页面文案用中文，代码与注释用英文。
 
@@ -216,6 +218,7 @@ folio-chat/
 6. 用 openrouter 配置启动，mock 收到的路径、model、Authorization 与 base_url 正确。
 7. 同 Session 并发两个 POST，文件中两轮内容完整。
 8. mock 返回 500 时页面为 `502`，文件字节未变，页面不含 api_key。
+9. 会话列表按最后修改时间倒序，空目录与损坏文件分别显示提示与无链接条目，页头链接指向 `/` 与 `/sessions`。
 
 ## 14. 验收
 
@@ -223,7 +226,7 @@ folio-chat/
 
 1. `cargo build --release`
 2. `cargo test`
-3. 在 `target/check` 下生成临时配置与数据目录，启动 release 二进制，检查首页 `303`、页面渲染、`404`、`405`、API 失败页。
+3. 在 `target/check` 下生成临时配置与数据目录，启动 release 二进制，检查首页 `303`、页面渲染、`/sessions` 列表、`404`、`405`、API 失败页。
 4. 用 `cha -d <url>` 渲染首页与会话页，确认文本浏览器可读。
 5. `cargo clippy` 仅在组件已存在时运行，缺失则跳过并说明。
 
@@ -245,6 +248,6 @@ folio-chat/
 - 不做任务队列、后台调度、流式输出。
 - 不做前端 JavaScript、SPA、前端构建工具。
 - 不做数据库、Redis 或任何外部状态服务。
-- 不做会话列表、删除、重命名、导出。
+- 不做会话删除、重命名、导出。
 - 不做联网搜索与网页阅读。
 - 不做 Docker、Kubernetes、Nginx、systemd 安装或部署脚本。

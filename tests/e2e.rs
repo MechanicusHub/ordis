@@ -210,9 +210,14 @@ fn creates_session_and_renders_form() {
     let page = get(&agent, &format!("{}/chat/{}", base, id));
     assert_eq!(page.status, 200);
     assert!(page.body.contains("<form method=\"post\""));
-    assert!(page.body.contains("<input type=\"text\" name=\"message\""));
+    assert!(page
+        .body
+        .contains("<textarea name=\"message\" rows=\"1\"></textarea>"));
     assert!(page.body.contains("<input type=\"submit\" value=\"发送\">"));
-    assert!(!page.body.contains("<textarea"));
+    assert!(!page.body.contains("placeholder"));
+    assert!(page.body.contains("<a href=\"/sessions\">会话列表</a>"));
+    assert!(!page.body.contains(">你<"));
+    assert!(!page.body.contains(">助手<"));
     assert!(page.body.contains("deepseek-chat"));
     assert!(!page.body.contains("<script"));
 
@@ -498,7 +503,7 @@ fn rejects_wrong_content_type() {
 }
 
 #[test]
-fn renders_empty_draft_without_calling_provider() {
+fn renders_empty_message_without_calling_provider() {
     let mock = MockProvider::start();
     let dir = temp_dir("empty");
     let base = start_app(deepseek_settings(&mock, dir.clone()));
@@ -507,8 +512,82 @@ fn renders_empty_draft_without_calling_provider() {
 
     let reply = post(&agent, &format!("{}/chat/{}", base, id), "   ");
     assert_eq!(reply.status, 200);
-    assert!(reply.body.contains("value=\"   \""));
+    assert!(reply
+        .body
+        .contains("<textarea name=\"message\" rows=\"1\"></textarea>"));
     assert!(mock.recorded().is_empty());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lists_sessions_newest_first() {
+    let mock = MockProvider::start();
+    let dir = temp_dir("list");
+    let base = start_app(deepseek_settings(&mock, dir.clone()));
+    let agent = agent();
+
+    let older = create_session(&agent, &base);
+    assert_eq!(
+        post(
+            &agent,
+            &format!("{}/chat/{}", base, older),
+            "older question"
+        )
+        .status,
+        303
+    );
+
+    thread::sleep(std::time::Duration::from_millis(20));
+    let newer = create_session(&agent, &base);
+    assert_eq!(
+        post(
+            &agent,
+            &format!("{}/chat/{}", base, newer),
+            "newer question"
+        )
+        .status,
+        303
+    );
+
+    let page = get(&agent, &format!("{}/sessions", base));
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("<a href=\"/\">新会话</a>"));
+    assert!(page.body.contains(&format!("href=\"/chat/{}\"", newer)));
+    assert!(page.body.contains(&format!("href=\"/chat/{}\"", older)));
+    assert!(page.body.contains("newer question"));
+    let newer_position = page.body.find(&format!("/chat/{}", newer)).expect("newer");
+    let older_position = page.body.find(&format!("/chat/{}", older)).expect("older");
+    assert!(newer_position < older_position);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lists_empty_directory() {
+    let mock = MockProvider::start();
+    let dir = temp_dir("list-empty");
+    let base = start_app(deepseek_settings(&mock, dir.clone()));
+
+    let page = get(&agent(), &format!("{}/sessions", base));
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("还没有会话"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lists_broken_sessions_without_link() {
+    let mock = MockProvider::start();
+    let dir = temp_dir("list-broken");
+    let broken_id = "abcdef0123456789abcdef0123456789";
+    fs::write(dir.join(format!("{}.md", broken_id)), "not a session").expect("broken file");
+    let base = start_app(deepseek_settings(&mock, dir.clone()));
+
+    let page = get(&agent(), &format!("{}/sessions", base));
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("无法读取"));
+    assert!(!page.body.contains(&format!("href=\"/chat/{}\"", broken_id)));
 
     let _ = fs::remove_dir_all(&dir);
 }
