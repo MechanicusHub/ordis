@@ -12,6 +12,8 @@
 
 构建使用机器上现有的 Rust stable 工具链 `x86_64-unknown-linux-gnu`，产物依赖系统 glibc。不安装 target，不做静态链接，不引入交叉编译工具链。
 
+release profile 固定为 `strip = "symbols"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`opt-level = "z"`、`debug = false`、`incremental = false`，产物约 2.3 MB 且不含调试元数据。
+
 直接依赖固定为以下 9 个 crate，首次构建由 cargo 从 crates.io 拉取到 `CARGO_HOME` 缓存，不安装系统软件。
 
 | crate | 版本 | features | 用途 |

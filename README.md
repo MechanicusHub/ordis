@@ -22,7 +22,7 @@
 cargo build --release
 ```
 
-产物为 `target/release/folio-chat`。
+产物为 `target/release/folio-chat`，约 2.3 MB，已 strip，不含调试元数据。体积来自 `Cargo.toml` 的 release profile：`strip = "symbols"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`opt-level = "z"`。
 
 ## 安装
 
@@ -30,8 +30,10 @@ cargo build --release
 
 ```bash
 cargo build --release
-install -Dm755 target/release/folio-chat "$HOME/.local/bin/folio-chat"
+install -Dm700 target/release/folio-chat "$HOME/.local/bin/folio-chat"
 ```
+
+权限用 700，只有属主能执行和读取，按个人习惯固定下来。
 
 `~/.local/bin` 在 PATH 中时直接运行：
 
