@@ -24,6 +24,23 @@ cargo build --release
 
 产物为 `target/release/folio-chat`。
 
+## 安装
+
+构建完成后把二进制装到 `~/.local/bin`：
+
+```bash
+cargo build --release
+install -Dm755 target/release/folio-chat "$HOME/.local/bin/folio-chat"
+```
+
+`~/.local/bin` 在 PATH 中时直接运行：
+
+```bash
+folio-chat
+```
+
+升级时重复这两条命令即可，配置文件与会话数据不受影响，仍分别位于 XDG 配置目录与数据目录。
+
 ## 配置
 
 复制示例配置并填入 API Key：
@@ -90,18 +107,6 @@ cargo test
 
 - 单元测试覆盖配置校验、Session ID 校验、Markdown 往返、HTML 转义与 Markdown 渲染链接过滤。
 - 集成测试在进程内启动 mock provider，覆盖基本对话、连续对话、会话隔离、文件持久化、重启恢复、provider 切换、同会话并发提交、API 失败与超限请求。
-
-## 真实联调
-
-配好真实 API Key 并启动服务后，可执行：
-
-```bash
-scripts/live-check.sh
-scripts/live-check.sh http://127.0.0.1:8080
-scripts/live-check.sh http://127.0.0.1:8080 /path/to/sessions
-```
-
-脚本会新建一个会话，提交一条固定问题，断言页面出现回答，然后打印会话 URL 与 Markdown 文件路径。每次运行会消耗一次真实 API 调用。脚本只读取 HTTP 响应，不读取配置文件，也不打印 API Key。
 
 ## 部署与安全
 

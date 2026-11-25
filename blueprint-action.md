@@ -34,7 +34,6 @@ folio-chat/
 ├── Cargo.lock
 ├── config.example.toml
 ├── README.md
-├── scripts/live-check.sh
 ├── src/
 │   ├── lib.rs
 │   ├── main.rs
@@ -229,8 +228,6 @@ folio-chat/
 3. 在 `target/check` 下生成临时配置与数据目录，启动 release 二进制，检查首页 `303`、页面渲染、`/sessions` 列表、`404`、`405`、API 失败页。
 4. 用 `cha -d <url>` 渲染首页与会话页，确认文本浏览器可读。
 5. `cargo clippy` 仅在组件已存在时运行，缺失则跳过并说明。
-
-`scripts/live-check.sh BASE_URL [DATA_DIR]` 供用户配置真实 key 后自测：取首页 `303` 的 Location 得到 Session ID，提交一条固定问题，断言返回 `303` 且会话页包含回答，最后打印 `data_dir` 下对应 Markdown 文件路径，数据目录非默认时由第二个参数传入。脚本不读取、不打印 api_key。
 
 ## 15. 执行约束
 
