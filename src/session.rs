@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use time::format_description::well_known::Rfc3339;
-use time::OffsetDateTime;
+use chrono::{DateTime, Local, SecondsFormat, Utc};
 
 pub const SESSION_ID_LEN: usize = 32;
 pub const TURN_HEADER_PREFIX: &str = "<!-- folio turn: ";
@@ -89,15 +88,8 @@ impl SessionEntry {
 }
 
 pub fn format_minute(timestamp: SystemTime) -> String {
-    let value = OffsetDateTime::from(timestamp);
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        value.year(),
-        u8::from(value.month()),
-        value.day(),
-        value.hour(),
-        value.minute()
-    )
+    let local: DateTime<Local> = DateTime::from(timestamp);
+    local.format("%Y-%m-%d %H:%M").to_string()
 }
 
 #[derive(Debug)]
@@ -105,7 +97,7 @@ pub enum SessionError {
     Io(std::io::Error),
     Parse(String),
     Exists(String),
-    Clock(String),
+    Random(String),
 }
 
 impl fmt::Display for SessionError {
@@ -114,7 +106,7 @@ impl fmt::Display for SessionError {
             SessionError::Io(error) => write!(f, "session file io error: {}", error),
             SessionError::Parse(message) => write!(f, "invalid session file: {}", message),
             SessionError::Exists(id) => write!(f, "session file already exists: {}", id),
-            SessionError::Clock(message) => write!(f, "cannot format timestamp: {}", message),
+            SessionError::Random(message) => write!(f, "cannot read random bytes: {}", message),
         }
     }
 }
@@ -137,7 +129,7 @@ pub fn is_valid_id(id: &str) -> bool {
 pub fn new_session_id() -> Result<String, SessionError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes)
-        .map_err(|error| SessionError::Clock(format!("cannot read random bytes: {}", error)))?;
+        .map_err(|error| SessionError::Random(format!("cannot read random bytes: {}", error)))?;
     let mut id = String::with_capacity(SESSION_ID_LEN);
     for byte in bytes {
         id.push_str(&format!("{:02x}", byte));
@@ -145,10 +137,8 @@ pub fn new_session_id() -> Result<String, SessionError> {
     Ok(id)
 }
 
-pub fn now_timestamp() -> Result<String, SessionError> {
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .map_err(|error| SessionError::Clock(error.to_string()))
+pub fn now_timestamp() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 pub fn parse_session(id: &str, text: &str) -> Result<Session, SessionError> {
@@ -346,7 +336,7 @@ impl Store {
         let session = Session {
             meta: SessionMeta {
                 id: id.to_string(),
-                created: now_timestamp()?,
+                created: now_timestamp(),
                 provider: provider.to_string(),
                 model: model.to_string(),
             },
@@ -615,7 +605,9 @@ mod tests {
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].id(), broken_id);
         assert!(matches!(entries[0], SessionEntry::Broken { .. }));
-        assert!(!format_minute(SystemTime::now()).is_empty());
+        let stamp = format_minute(SystemTime::now());
+        assert_eq!(stamp.len(), 16);
+        assert_eq!(&stamp[10..11], " ");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 

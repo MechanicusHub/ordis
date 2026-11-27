@@ -96,7 +96,7 @@ cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/folio-chat/config.toml
 
 ## 数据文件
 
-会话文件位于 `data_dir`, 命名 `<session_id>.md`. 每条消息由角色头与动态长度围栏代码块组成, 用户输入里的反引号、伪角色头、空行都不会破坏结构. 文件头记录会话 ID、创建时间、provider 与 model.
+会话文件位于 `data_dir`, 命名 `<session_id>.md`. 每条消息由角色头与动态长度围栏代码块组成, 用户输入里的反引号、伪角色头、空行都不会破坏结构. 文件头记录会话 ID、创建时间、provider 与 model, 创建时间以 UTC 写入. 会话列表里的时间按本机时区显示.
 
 手工编辑文件时保持角色头与围栏格式即可被读取; 格式损坏时会话页返回 500 且原文件不被覆盖. 写入使用临时文件加 fsync 加 rename 的原子替换.
 
