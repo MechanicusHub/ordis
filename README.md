@@ -120,4 +120,4 @@ cargo test
 
 ## 项目边界
 
-不做 Agent、多 Agent、MCP、插件、工具编排、账户与权限体系、任务队列、流式输出、前端 JavaScript、数据库、Redis、联网搜索、Docker 与部署脚本。需求来源见 `blueprint.md`，实现契约见 `blueprint-action.md`。
+不做 Agent、多 Agent、MCP、插件、工具编排、账户与权限体系、任务队列、流式输出、前端 JavaScript、数据库、Redis、联网搜索、Docker 与部署脚本。
