@@ -122,12 +122,15 @@ fn get(agent: &ureq::Agent, url: &str) -> Reply {
 }
 
 fn post(agent: &ureq::Agent, url: &str, message: &str) -> Reply {
-    let encoded = encode_form(message);
+    post_form(agent, url, &encode_form(message))
+}
+
+fn post_form(agent: &ureq::Agent, url: &str, body: &str) -> Reply {
     fetch(
         agent
             .post(url)
             .set("Content-Type", "application/x-www-form-urlencoded")
-            .send_string(&encoded),
+            .send_string(body),
     )
 }
 
@@ -588,6 +591,104 @@ fn lists_broken_sessions_without_link() {
     assert_eq!(page.status, 200);
     assert!(page.body.contains("无法读取"));
     assert!(!page.body.contains(&format!("href=\"/chat/{}\"", broken_id)));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deletes_session_after_confirmation() {
+    let mock = MockProvider::start();
+    let dir = temp_dir("delete-confirm");
+    let base = start_app(deepseek_settings(&mock, dir.clone()));
+    let agent = agent();
+    let id = create_session(&agent, &base);
+    assert_eq!(
+        post(&agent, &format!("{}/chat/{}", base, id), "delete me").status,
+        303
+    );
+
+    let list = get(&agent, &format!("{}/sessions", base));
+    assert!(list
+        .body
+        .contains(&format!("action=\"/sessions/{}/delete\"", id)));
+
+    let delete_url = format!("{}/sessions/{}/delete", base, id);
+    let pending = post_form(&agent, &delete_url, "");
+    assert_eq!(pending.status, 200);
+    assert!(pending.body.contains("value=\"删除\""));
+    assert!(!pending.body.contains("<h1"));
+    assert!(!pending.body.contains("会话列表"));
+    assert!(!pending.body.contains("取消"));
+    assert!(dir.join(format!("{}.md", id)).exists());
+
+    let cancelled = get(&agent, &format!("{}/sessions", base));
+    assert!(cancelled.body.contains(&format!("/chat/{}", id)));
+
+    let done = post_form(&agent, &delete_url, "confirm=yes");
+    assert_eq!(done.status, 303);
+    assert_eq!(done.location.as_deref(), Some("/sessions"));
+    assert!(!dir.join(format!("{}.md", id)).exists());
+
+    assert_eq!(get(&agent, &format!("{}/chat/{}", base, id)).status, 404);
+    let list_after = get(&agent, &format!("{}/sessions", base));
+    assert!(!list_after.body.contains(&id));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deletes_broken_session_file_after_confirmation() {
+    let mock = MockProvider::start();
+    let dir = temp_dir("delete-broken");
+    let broken_id = "abcdef0123456789abcdef0123456789";
+    fs::write(dir.join(format!("{}.md", broken_id)), "broken").expect("broken file");
+    let base = start_app(deepseek_settings(&mock, dir.clone()));
+    let agent = agent();
+
+    let list = get(&agent, &format!("{}/sessions", base));
+    assert!(list
+        .body
+        .contains(&format!("action=\"/sessions/{}/delete\"", broken_id)));
+
+    let delete_url = format!("{}/sessions/{}/delete", base, broken_id);
+    assert_eq!(post_form(&agent, &delete_url, "").status, 200);
+    let done = post_form(&agent, &delete_url, "confirm=yes");
+    assert_eq!(done.status, 303);
+    assert!(!dir.join(format!("{}.md", broken_id)).exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rejects_delete_for_unknown_sessions() {
+    let mock = MockProvider::start();
+    let dir = temp_dir("delete-missing");
+    let base = start_app(deepseek_settings(&mock, dir.clone()));
+    let agent = agent();
+
+    let missing_id = "f".repeat(32);
+    assert_eq!(
+        get(&agent, &format!("{}/sessions/{}/delete", base, missing_id)).status,
+        405
+    );
+    assert_eq!(
+        post_form(
+            &agent,
+            &format!("{}/sessions/{}/delete", base, missing_id),
+            "confirm=yes"
+        )
+        .status,
+        404
+    );
+    assert_eq!(
+        post_form(
+            &agent,
+            &format!("{}/sessions/{}/delete", base, "F".repeat(32)),
+            "confirm=yes"
+        )
+        .status,
+        404
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

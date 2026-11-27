@@ -60,11 +60,17 @@ fn handle(app: &App, request: &mut Request) -> HttpResponse {
             _ => method_not_allowed(),
         };
     }
+    if let Some(id) = delete_id(&url) {
+        return match method {
+            Method::Post => delete_session(app, request, &id),
+            _ => method_not_allowed(),
+        };
+    }
     let Some(id) = chat_id(&url) else {
-        return not_found("页面不存在。");
+        return not_found("页面不存在.");
     };
     if !is_valid_id(&id) {
-        return not_found("会话不存在。");
+        return not_found("会话不存在.");
     }
     match method {
         Method::Get => get_session(app, &id),
@@ -81,12 +87,21 @@ fn chat_id(url: &str) -> Option<String> {
     Some(rest.to_string())
 }
 
+fn delete_id(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("/sessions/")?;
+    let id = rest.strip_suffix("/delete")?;
+    if id.is_empty() || id.contains('/') {
+        return None;
+    }
+    Some(id.to_string())
+}
+
 fn create_session(app: &App) -> HttpResponse {
     let id = match new_session_id() {
         Ok(id) => id,
         Err(error) => {
             eprintln!("cannot create session id: {}", error);
-            return server_error("无法创建会话。");
+            return server_error("无法创建会话.");
         }
     };
     let provider = app.settings.provider.name.as_str();
@@ -95,7 +110,7 @@ fn create_session(app: &App) -> HttpResponse {
         Ok(_) => redirect(&format!("/chat/{}", id)),
         Err(error) => {
             eprintln!("cannot create session {}: {}", id, error);
-            server_error("无法创建会话。")
+            server_error("无法创建会话.")
         }
     }
 }
@@ -103,47 +118,135 @@ fn create_session(app: &App) -> HttpResponse {
 fn get_session(app: &App, id: &str) -> HttpResponse {
     match app.store.load(id) {
         Ok(Some(session)) => html_page(200, render_page(app, &session, None)),
-        Ok(None) => not_found("会话不存在。"),
+        Ok(None) => not_found("会话不存在."),
         Err(error) => {
             eprintln!("cannot load session {}: {}", id, error);
-            server_error("无法读取会话文件，请查看服务端日志。")
+            server_error("无法读取会话文件, 请查看服务端日志.")
         }
     }
 }
 
-fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
-    let trimmed_content_type = content_type(request);
-    if !trimmed_content_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
-        return html_page(
+fn delete_session(app: &App, request: &mut Request, id: &str) -> HttpResponse {
+    if !is_valid_id(id) {
+        return not_found("会话不存在.");
+    }
+    let body = match read_form_body(app, request) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let confirmed = match form_field(&body, "confirm") {
+        Ok(value) => value.trim() == "yes",
+        Err(()) => return bad_request(app, "表单内容无法解码."),
+    };
+
+    let lock = app.store.lock_for(id);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    match app.store.load(id) {
+        Ok(None) => not_found("会话不存在."),
+        Ok(Some(session)) => {
+            if confirmed {
+                finish_delete(app, id)
+            } else {
+                html_page(200, render_delete_page(id, Some(&session)))
+            }
+        }
+        Err(SessionError::Parse(_)) => {
+            if confirmed {
+                finish_delete(app, id)
+            } else {
+                html_page(200, render_delete_page(id, None))
+            }
+        }
+        Err(error) => {
+            eprintln!("cannot load session {} for deletion: {}", id, error);
+            server_error("无法读取会话文件, 请查看服务端日志.")
+        }
+    }
+}
+
+fn finish_delete(app: &App, id: &str) -> HttpResponse {
+    match app.store.delete(id) {
+        Ok(true) => redirect("/sessions"),
+        Ok(false) => not_found("会话不存在."),
+        Err(error) => {
+            eprintln!("cannot delete session {}: {}", id, error);
+            server_error("无法删除会话文件, 请查看服务端日志.")
+        }
+    }
+}
+
+fn render_delete_page(id: &str, session: Option<&Session>) -> String {
+    let mut out = String::new();
+    out.push_str("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n");
+    out.push_str("<meta charset=\"utf-8\">\n");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    out.push_str("<title>folio-chat</title>\n");
+    out.push_str(STYLE);
+    out.push_str("</head>\n<body>\n<main>\n<h2>删除会话</h2>\n");
+    out.push_str(&format!("<p>会话 <code>{}</code></p>\n", escape_html(id)));
+    match session {
+        Some(session) => {
+            let snippet = session
+                .turns
+                .iter()
+                .find(|turn| turn.role == Role::User)
+                .map(|turn| summarize(&turn.content, 40))
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| "暂无提问".to_string());
+            out.push_str(&format!(
+                "<p>{} 条消息 · {}</p>\n",
+                session.turns.len(),
+                escape_html(&snippet)
+            ));
+        }
+        None => out.push_str("<p>该会话文件无法解析.</p>\n"),
+    }
+    out.push_str("<p>删除后无法恢复.</p>\n");
+    out.push_str(&format!(
+        "<form method=\"post\" action=\"/sessions/{}/delete\">\n<input type=\"hidden\" name=\"confirm\" value=\"yes\">\n<input type=\"submit\" value=\"删除\">\n</form>\n",
+        escape_html(id)
+    ));
+    out.push_str("</main>\n</body>\n</html>\n");
+    out
+}
+
+fn read_form_body(app: &App, request: &mut Request) -> Result<String, HttpResponse> {
+    if !content_type(request).eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        return Err(html_page(
             415,
             error_page(
                 app,
                 "请求格式不支持",
-                "表单必须以 application/x-www-form-urlencoded 提交。",
+                "表单必须以 application/x-www-form-urlencoded 提交.",
             ),
-        );
+        ));
     }
     if let Some(length) = content_length(request) {
         if length > app.settings.max_message_bytes {
-            return payload_too_large(app);
+            return Err(payload_too_large(app));
         }
     }
     let limit = app.settings.max_message_bytes as u64 + 1;
     let mut body = Vec::new();
     if let Err(error) = request.as_reader().take(limit).read_to_end(&mut body) {
         eprintln!("cannot read request body: {}", error);
-        return bad_request(app, "无法读取请求内容。");
+        return Err(bad_request(app, "无法读取请求内容."));
     }
     if body.len() > app.settings.max_message_bytes {
-        return payload_too_large(app);
+        return Err(payload_too_large(app));
     }
-    let body = match String::from_utf8(body) {
+    String::from_utf8(body).map_err(|_| bad_request(app, "表单内容不是有效的 UTF-8."))
+}
+
+fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
+    let body = match read_form_body(app, request) {
         Ok(body) => body,
-        Err(_) => return bad_request(app, "表单内容不是有效的 UTF-8。"),
+        Err(response) => return response,
     };
     let message = match form_field(&body, "message") {
         Ok(message) => message,
-        Err(()) => return bad_request(app, "表单内容无法解码。"),
+        Err(()) => return bad_request(app, "表单内容无法解码."),
     };
     let trimmed = message.trim();
 
@@ -152,10 +255,10 @@ fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
 
     let mut session = match app.store.load(id) {
         Ok(Some(session)) => session,
-        Ok(None) => return not_found("会话不存在。"),
+        Ok(None) => return not_found("会话不存在."),
         Err(error) => {
             eprintln!("cannot load session {}: {}", id, error);
-            return server_error("无法读取会话文件，请查看服务端日志。");
+            return server_error("无法读取会话文件, 请查看服务端日志.");
         }
     };
 
@@ -172,7 +275,7 @@ fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
         Err(error) => {
             eprintln!("provider request failed for session {}: {}", id, error);
             let banner = format!(
-                "{} 请求失败：{}",
+                "{} 请求失败: {}",
                 app.settings.provider.name.as_str(),
                 error_summary(&error)
             );
@@ -192,7 +295,7 @@ fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
     session.meta.model = app.settings.provider.model.clone();
     if let Err(error) = app.store.save(&session) {
         eprintln!("cannot save session {}: {}", id, error);
-        return server_error("无法保存会话文件，请查看服务端日志。");
+        return server_error("无法保存会话文件, 请查看服务端日志.");
     }
     redirect(&format!("/chat/{}#bottom", id))
 }
@@ -200,11 +303,11 @@ fn post_message(app: &App, request: &mut Request, id: &str) -> HttpResponse {
 fn error_summary(error: &ChatError) -> String {
     match error {
         ChatError::Status(status, body) => {
-            format!("HTTP {}：{}", status, truncate_chars(body, 800))
+            format!("HTTP {}: {}", status, truncate_chars(body, 800))
         }
-        ChatError::Request(message) => format!("网络错误：{}", message),
-        ChatError::Decode(message) => format!("响应解析失败：{}", message),
-        ChatError::Empty => "模型返回了空回答。".to_string(),
+        ChatError::Request(message) => format!("网络错误: {}", message),
+        ChatError::Decode(message) => format!("响应解析失败: {}", message),
+        ChatError::Empty => "模型返回了空回答.".to_string(),
     }
 }
 
@@ -273,7 +376,7 @@ fn list_sessions(app: &App) -> HttpResponse {
         Ok(entries) => html_page(200, render_sessions_page(&entries)),
         Err(error) => {
             eprintln!("cannot list sessions: {}", error);
-            server_error("无法读取会话目录，请查看服务端日志。")
+            server_error("无法读取会话目录, 请查看服务端日志.")
         }
     }
 }
@@ -290,7 +393,7 @@ fn render_sessions_page(entries: &[SessionEntry]) -> String {
     out.push_str("<p class=\"nav\"><a href=\"/\">新会话</a></p>\n");
     out.push_str("</header>\n<main>\n");
     if entries.is_empty() {
-        out.push_str("<p>还没有会话。</p>\n");
+        out.push_str("<p>还没有会话.</p>\n");
     } else {
         out.push_str("<ul class=\"sessions\">\n");
         for entry in entries {
@@ -304,7 +407,8 @@ fn render_sessions_page(entries: &[SessionEntry]) -> String {
                         .filter(|text| !text.is_empty())
                         .unwrap_or_else(|| "暂无提问".to_string());
                     out.push_str(&format!(
-                        "<li><a href=\"/chat/{}\">{} · {} / {} · {} 条 · {}</a></li>\n",
+                        "<li><form class=\"delete\" method=\"post\" action=\"/sessions/{}/delete\"><input type=\"submit\" value=\"删除\"></form> <a href=\"/chat/{}\">{} · {} / {} · {} 条 · {}</a></li>\n",
+                        escape_html(&summary.id),
                         escape_html(&summary.id),
                         escape_html(&stamp),
                         escape_html(&summary.provider),
@@ -316,7 +420,8 @@ fn render_sessions_page(entries: &[SessionEntry]) -> String {
                 SessionEntry::Broken { id, .. } => {
                     let short: String = id.chars().take(8).collect();
                     out.push_str(&format!(
-                        "<li class=\"broken\">{} · {} · 无法读取</li>\n",
+                        "<li class=\"broken\"><form class=\"delete\" method=\"post\" action=\"/sessions/{}/delete\"><input type=\"submit\" value=\"删除\"></form> {} · {} · 无法读取</li>\n",
+                        escape_html(id),
                         escape_html(&stamp),
                         escape_html(&short)
                     ));
@@ -401,6 +506,8 @@ ul.sessions { padding-left: 1.2rem; }
 ul.sessions li { margin: 0.4rem 0; }
 li.broken { color: #666; }
 form { margin-top: 1.5rem; }
+ul.sessions form.delete { display: inline; margin: 0; }
+ul.sessions form.delete input[type="submit"] { margin: 0; padding: 0 0.4rem; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; resize: none; }
 input[type="submit"] { margin-top: 0.5rem; padding: 0.4rem 1.2rem; font: inherit; }
 </style>
@@ -450,7 +557,7 @@ fn not_found(message: &str) -> HttpResponse {
 fn method_not_allowed() -> HttpResponse {
     html_page(
         405,
-        error_page_body("请求方法不支持", "该地址只接受 GET 与 POST。"),
+        error_page_body("请求方法不支持", "该地址只接受 GET 与 POST."),
     )
     .with_header(header("Allow", "GET, POST"))
 }
@@ -462,7 +569,7 @@ fn bad_request(app: &App, message: &str) -> HttpResponse {
 fn payload_too_large(app: &App) -> HttpResponse {
     html_page(
         413,
-        error_page(app, "内容过长", "提交的问题超过了配置的长度上限。"),
+        error_page(app, "内容过长", "提交的问题超过了配置的长度上限."),
     )
 }
 

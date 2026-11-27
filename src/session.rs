@@ -390,6 +390,25 @@ impl Store {
         Ok(())
     }
 
+    pub fn delete(&self, id: &str) -> Result<bool, SessionError> {
+        if !is_valid_id(id) {
+            return Err(SessionError::Parse(format!("invalid session id: {}", id)));
+        }
+        let temporary = self.dir.join(format!("{}.md.tmp", id));
+        match fs::remove_file(&temporary) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(SessionError::Io(error)),
+        }
+        match fs::remove_file(self.path_for(id)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(SessionError::Io(error)),
+        }
+        File::open(&self.dir)?.sync_all()?;
+        Ok(true)
+    }
+
     pub fn list(&self) -> Result<Vec<SessionEntry>, SessionError> {
         let mut entries = Vec::new();
         for item in fs::read_dir(&self.dir)? {
@@ -491,7 +510,7 @@ mod tests {
             "<!-- folio turn: user -->".to_string(),
             "line one\r\nline two\r\n".to_string(),
             "\n\nleading and trailing blanks\n\n".to_string(),
-            "中文内容，包含标点。".to_string(),
+            "中文内容, 包含标点.".to_string(),
             "```````````".to_string(),
             "ends with backticks ```".to_string(),
             String::new(),
@@ -597,6 +616,22 @@ mod tests {
         assert_eq!(entries[0].id(), broken_id);
         assert!(matches!(entries[0], SessionEntry::Broken { .. }));
         assert!(!format_minute(SystemTime::now()).is_empty());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn deletes_sessions_and_stale_temporary_files() {
+        let dir = temp_dir("delete");
+        let store = Store::new(dir.clone());
+        let id = "44444444444444444444444444444444";
+        store.create(id, "deepseek", "model").expect("create");
+        fs::write(dir.join(format!("{}.md.tmp", id)), "leftover").expect("temporary file");
+
+        assert!(store.delete(id).expect("delete"));
+        assert!(!store.path_for(id).exists());
+        assert!(!dir.join(format!("{}.md.tmp", id)).exists());
+        assert!(store.load(id).expect("load").is_none());
+        assert!(!store.delete(id).expect("delete missing"));
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
