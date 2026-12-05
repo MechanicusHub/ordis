@@ -1,14 +1,12 @@
-# folio-chat configuration example.
-# Copy this file to ${XDG_CONFIG_HOME}/folio-chat/config.toml and fill in the keys.
-
-listen = "127.0.0.1:8080"
+# ordis configuration example.
+# Copy this file to ${XDG_CONFIG_HOME}/ordis/config.toml and fill in the keys.
 
 # Session files are stored here.
-# Defaults to ${XDG_DATA_HOME}/folio-chat/sessions.
+# Defaults to ${XDG_DATA_HOME}/ordis/sessions.
 # The path must be absolute.
-# data_dir = "/home/you/.local/share/folio-chat/sessions"
+# data_dir = "/home/you/.local/share/ordis/sessions"
 
-# Switch the backend by changing this value and restarting the service.
+# Switch the backend by changing this value.
 active_provider = "deepseek"
 
 [deepseek]
@@ -23,5 +21,4 @@ api_key = "replace-with-your-openrouter-key"
 
 [chat]
 timeout_secs = 120
-max_message_bytes = 32768
 # system_prompt = "You are a concise assistant."

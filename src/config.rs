@@ -5,11 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-pub const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
 pub const DEFAULT_DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com";
 pub const DEFAULT_OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
-pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 32768;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderName {
@@ -51,11 +49,9 @@ pub struct Provider {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    pub listen: String,
     pub data_dir: PathBuf,
     pub provider: Provider,
     pub timeout_secs: u64,
-    pub max_message_bytes: usize,
     pub system_prompt: Option<String>,
 }
 
@@ -83,7 +79,6 @@ impl std::error::Error for ConfigError {}
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
-    listen: Option<String>,
     data_dir: Option<String>,
     active_provider: Option<String>,
     deepseek: Option<RawProvider>,
@@ -103,7 +98,6 @@ struct RawProvider {
 #[serde(deny_unknown_fields)]
 struct RawChat {
     timeout_secs: Option<u64>,
-    max_message_bytes: Option<usize>,
     system_prompt: Option<String>,
 }
 
@@ -111,17 +105,15 @@ pub fn resolve_config_path(cli_path: Option<&Path>) -> Result<PathBuf, ConfigErr
     if let Some(path) = cli_path {
         return Ok(path.to_path_buf());
     }
-    if let Some(value) = env::var_os("FOLIO_CHAT_CONFIG") {
+    if let Some(value) = env::var_os("ORDIS_CONFIG") {
         let path = PathBuf::from(value);
         if !path.is_absolute() {
-            return Err(ConfigError::new(
-                "FOLIO_CHAT_CONFIG must be an absolute path",
-            ));
+            return Err(ConfigError::new("ORDIS_CONFIG must be an absolute path"));
         }
         return Ok(path);
     }
     let base = xdg_config_home()?;
-    Ok(base.join("folio-chat").join("config.toml"))
+    Ok(base.join("ordis").join("config.toml"))
 }
 
 fn xdg_config_home() -> Result<PathBuf, ConfigError> {
@@ -154,7 +146,7 @@ fn xdg_data_home() -> Result<PathBuf, ConfigError> {
     }
 }
 
-pub fn load(cli_config: Option<&Path>, cli_listen: Option<&str>) -> Result<Settings, ConfigError> {
+pub fn load(cli_config: Option<&Path>) -> Result<Settings, ConfigError> {
     let path = resolve_config_path(cli_config)?;
     let text = fs::read_to_string(&path).map_err(|error| {
         ConfigError::new(format!(
@@ -163,21 +155,12 @@ pub fn load(cli_config: Option<&Path>, cli_listen: Option<&str>) -> Result<Setti
             error
         ))
     })?;
-    let mut settings =
-        parse(&text).map_err(|error| ConfigError::new(format!("{}: {}", path.display(), error)))?;
-    if let Some(listen) = cli_listen {
-        settings.listen = listen.to_string();
-    }
-    validate_listen(&settings.listen)?;
-    Ok(settings)
+    parse(&text).map_err(|error| ConfigError::new(format!("{}: {}", path.display(), error)))
 }
 
 pub fn parse(text: &str) -> Result<Settings, ConfigError> {
     let raw: RawConfig = toml::from_str(text)
         .map_err(|error| ConfigError::new(format!("invalid TOML: {}", error)))?;
-
-    let listen = raw.listen.unwrap_or_else(|| DEFAULT_LISTEN.to_string());
-    validate_listen(&listen)?;
 
     let active = raw
         .active_provider
@@ -222,12 +205,11 @@ pub fn parse(text: &str) -> Result<Settings, ConfigError> {
             }
             path
         }
-        None => xdg_data_home()?.join("folio-chat").join("sessions"),
+        None => xdg_data_home()?.join("ordis").join("sessions"),
     };
 
     let chat = raw.chat.unwrap_or(RawChat {
         timeout_secs: None,
-        max_message_bytes: None,
         system_prompt: None,
     });
     let timeout_secs = chat.timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
@@ -235,13 +217,6 @@ pub fn parse(text: &str) -> Result<Settings, ConfigError> {
         return Err(ConfigError::new(format!(
             "chat.timeout_secs must be between 1 and 600, got {}",
             timeout_secs
-        )));
-    }
-    let max_message_bytes = chat.max_message_bytes.unwrap_or(DEFAULT_MAX_MESSAGE_BYTES);
-    if !(1..=1048576).contains(&max_message_bytes) {
-        return Err(ConfigError::new(format!(
-            "chat.max_message_bytes must be between 1 and 1048576, got {}",
-            max_message_bytes
         )));
     }
     let system_prompt = match chat.system_prompt {
@@ -252,7 +227,6 @@ pub fn parse(text: &str) -> Result<Settings, ConfigError> {
     };
 
     Ok(Settings {
-        listen,
         data_dir,
         provider: Provider {
             name,
@@ -261,7 +235,6 @@ pub fn parse(text: &str) -> Result<Settings, ConfigError> {
             api_key,
         },
         timeout_secs,
-        max_message_bytes,
         system_prompt,
     })
 }
@@ -293,16 +266,6 @@ fn reject_whitespace(value: &str, key: &str) -> Result<(), ConfigError> {
             key
         )));
     }
-    Ok(())
-}
-
-fn validate_listen(listen: &str) -> Result<(), ConfigError> {
-    listen.parse::<std::net::SocketAddr>().map_err(|error| {
-        ConfigError::new(format!(
-            "listen must be a socket address such as 127.0.0.1:8080, got {}: {}",
-            listen, error
-        ))
-    })?;
     Ok(())
 }
 
@@ -350,8 +313,7 @@ mod tests {
     fn base_toml() -> String {
         String::from(
             r#"
-listen = "127.0.0.1:9000"
-data_dir = "/var/tmp/folio-chat-sessions"
+data_dir = "/var/tmp/ordis-sessions"
 active_provider = "deepseek"
 
 [deepseek]
@@ -364,24 +326,19 @@ model = "deepseek-chat"
     #[test]
     fn parses_minimal_config_with_defaults() {
         let settings = parse(&base_toml()).expect("valid config");
-        assert_eq!(settings.listen, "127.0.0.1:9000");
-        assert_eq!(
-            settings.data_dir,
-            PathBuf::from("/var/tmp/folio-chat-sessions")
-        );
+        assert_eq!(settings.data_dir, PathBuf::from("/var/tmp/ordis-sessions"));
         assert_eq!(settings.provider.name, ProviderName::DeepSeek);
         assert_eq!(settings.provider.base_url, DEFAULT_DEEPSEEK_BASE_URL);
         assert_eq!(settings.provider.model, "deepseek-chat");
         assert_eq!(settings.provider.api_key, "key-deepseek");
         assert_eq!(settings.timeout_secs, DEFAULT_TIMEOUT_SECS);
-        assert_eq!(settings.max_message_bytes, DEFAULT_MAX_MESSAGE_BYTES);
         assert_eq!(settings.system_prompt, None);
     }
 
     #[test]
     fn parses_openrouter_and_chat_options() {
         let text = r#"
-data_dir = "/var/tmp/folio-chat-sessions"
+data_dir = "/var/tmp/ordis-sessions"
 active_provider = "openrouter"
 
 [openrouter]
@@ -390,14 +347,12 @@ model = "deepseek/deepseek-chat-v3-0324:free"
 
 [chat]
 timeout_secs = 30
-max_message_bytes = 1024
 system_prompt = "Be brief."
 "#;
         let settings = parse(text).expect("valid config");
         assert_eq!(settings.provider.name, ProviderName::OpenRouter);
         assert_eq!(settings.provider.base_url, DEFAULT_OPENROUTER_BASE_URL);
         assert_eq!(settings.timeout_secs, 30);
-        assert_eq!(settings.max_message_bytes, 1024);
         assert_eq!(settings.system_prompt.as_deref(), Some("Be brief."));
     }
 
@@ -442,28 +397,16 @@ active_provider = "openrouter"
 
     #[test]
     fn rejects_relative_data_dir() {
-        let text = base_toml().replace("/var/tmp/folio-chat-sessions", "sessions");
+        let text = base_toml().replace("/var/tmp/ordis-sessions", "sessions");
         let error = parse(&text).expect_err("relative data_dir");
         assert!(error.to_string().contains("data_dir"));
     }
 
     #[test]
-    fn rejects_invalid_listen() {
-        let text = base_toml().replace("127.0.0.1:9000", "localhost");
-        assert!(parse(&text).is_err());
-    }
-
-    #[test]
-    fn rejects_out_of_range_limits() {
+    fn rejects_out_of_range_timeout() {
         let text = base_toml().replace(
             "model = \"deepseek-chat\"",
             "model = \"deepseek-chat\"\n\n[chat]\ntimeout_secs = 0",
-        );
-        assert!(parse(&text).is_err());
-
-        let text = base_toml().replace(
-            "model = \"deepseek-chat\"",
-            "model = \"deepseek-chat\"\n\n[chat]\nmax_message_bytes = 0",
         );
         assert!(parse(&text).is_err());
     }
