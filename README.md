@@ -3,7 +3,8 @@
 A minimal command-line AI chat client written in Rust.
 
 `ordis` talks to an OpenAI-compatible chat endpoint and stores each conversation
-as a plain-text file. There is no server, no database and no front end.
+as a plain-text file. There is no server, no database, no configuration file and
+no front end. Behaviour is controlled by environment variables and options.
 
 ## Build
 
@@ -22,34 +23,25 @@ install -Dm700 target/release/ordis "$HOME/.local/bin/ordis"
 
 ## Configure
 
-```bash
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ordis"
-cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/ordis/config.toml"
-```
+Configuration comes from the environment and from options. Options take
+precedence over the environment, which takes precedence over defaults. Empty
+values are treated as unset. Values are passed through without format checks.
 
-The configuration file is resolved in this order:
+| Variable | Option | Required | Default |
+|---|---|---|---|
+| `ORDIS_API_KEY` | none | ask only | none |
+| `ORDIS_BASE_URL` | `--base-url` | ask only | none |
+| `ORDIS_MODEL` | `--model` | ask only | none |
+| `ORDIS_SYSTEM_PROMPT` | `--system-prompt` | no | none |
+| `ORDIS_TIMEOUT` | `--timeout` | no | `120` |
+| `ORDIS_DATA_DIR` | `--data-dir` | no | `${XDG_DATA_HOME}/ordis/sessions` |
 
-1. `--config PATH`
-2. `ORDIS_CONFIG` (must be an absolute path)
-3. `${XDG_CONFIG_HOME:-$HOME/.config}/ordis/config.toml`
+`ORDIS_API_KEY` is read from the environment only. Put it in your shell
+environment or a secret manager rather than on the command line, where it would
+be visible in process listings and shell history.
 
-Supported keys:
-
-| Key | Default | Description |
-|---|---|---|
-| `active_provider` | none | `deepseek` or `openrouter` |
-| `data_dir` | `${XDG_DATA_HOME}/ordis/sessions` | Session directory, absolute path |
-| `deepseek.base_url` | `https://api.deepseek.com` | DeepSeek endpoint |
-| `deepseek.model` | none | Required when active |
-| `deepseek.api_key` | none | Required when active |
-| `openrouter.base_url` | `https://openrouter.ai/api/v1` | OpenRouter endpoint |
-| `openrouter.model` | none | Required when active |
-| `openrouter.api_key` | none | Required when active |
-| `chat.timeout_secs` | `120` | Request timeout, 1 to 600 |
-| `chat.system_prompt` | none | Sent as a system message when present |
-
-`base_url` must use https. `http` is allowed only for `127.0.0.1`, `localhost`
-and `[::1]`, which is useful for local mocks.
+`list`, `show` and `delete` only need the session directory. The provider
+variables are required only by `ask`.
 
 ## Usage
 
@@ -69,10 +61,20 @@ command asks a question.
   whole stdin is used as the question.
 - `-s, --session [ID|INDEX]`: session selector. Without a value it starts a new
   session; `show` and `delete` require a value.
+- `--base-url`, `--model`, `--system-prompt`, `--timeout`, `--data-dir`:
+  override the matching environment variable.
 - `-y, --yes`: skip the delete confirmation.
 - `--color`: enable ANSI colors. Output is plain by default.
 
 Answers are printed to stdout as-is. Session notices and errors go to stderr.
+
+A typical setup looks like this:
+
+```bash
+export ORDIS_BASE_URL="https://api.deepseek.com"
+export ORDIS_MODEL="deepseek-chat"
+export ORDIS_API_KEY="..."
+```
 
 ## Sessions
 
@@ -105,6 +107,6 @@ an extra leading `\`, so any content round-trips unchanged. Writes are atomic
 cargo test
 ```
 
-Tests are offline. Unit tests cover the session format, the store and config
-validation. Integration tests start a small mock provider and exercise the
-built binary.
+Tests are offline. Unit tests cover the session format, the store and settings
+resolution. Integration tests start a small mock provider and exercise the
+built binary through environment variables and options.

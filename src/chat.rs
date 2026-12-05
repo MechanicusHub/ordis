@@ -4,8 +4,8 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::config::Provider;
 use crate::session::{Role, Turn};
+use crate::settings::Provider;
 
 const ERROR_BODY_LIMIT: usize = 800;
 

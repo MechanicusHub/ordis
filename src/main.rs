@@ -5,8 +5,8 @@ use chrono::{DateTime, Local, Utc};
 
 use ordis::args::{self, Action, Args, SessionArg};
 use ordis::chat::Client;
-use ordis::config::{self, Settings};
 use ordis::session::{summarize, Role, Session, Turn};
+use ordis::settings::{self, ProviderOptions};
 use ordis::store::{Entry, Store};
 
 fn main() -> ExitCode {
@@ -45,28 +45,36 @@ enum Failure {
 }
 
 fn run(parsed: &Args) -> Result<(), Failure> {
-    let settings = config::load(parsed.config.as_deref())
+    let data_dir = settings::data_dir(parsed.data_dir.as_deref())
         .map_err(|error| Failure::Usage(error.to_string()))?;
-    let store = Store::new(settings.data_dir.clone());
+    let store = Store::new(data_dir);
     store
         .ensure_dir()
         .map_err(|error| Failure::Runtime(error.to_string()))?;
     match parsed.action {
-        Action::Ask => ask(parsed, &settings, &store),
+        Action::Ask => ask(parsed, &store),
         Action::List => list(parsed, &store),
         Action::Show => show(parsed, &store),
         Action::Delete => delete(parsed, &store),
     }
 }
 
-fn ask(parsed: &Args, settings: &Settings, store: &Store) -> Result<(), Failure> {
+fn ask(parsed: &Args, store: &Store) -> Result<(), Failure> {
     let prompt = resolve_prompt(parsed)?;
-    let client = Client::new(settings.provider.clone(), settings.timeout_secs);
+    let resolved = settings::provider(&ProviderOptions {
+        base_url: parsed.base_url.as_deref(),
+        model: parsed.model.as_deref(),
+        system_prompt: parsed.system_prompt.as_deref(),
+        timeout: parsed.timeout.as_deref(),
+    })
+    .map_err(|error| Failure::Usage(error.to_string()))?;
+    let client = Client::new(resolved.provider, resolved.timeout_secs);
+    let system_prompt = resolved.system_prompt.as_deref();
 
     match &parsed.session {
         SessionArg::Absent => {
             let answer = client
-                .complete(&[], &prompt, settings.system_prompt.as_deref())
+                .complete(&[], &prompt, system_prompt)
                 .map_err(|error| Failure::Runtime(error.to_string()))?;
             print_answer(&answer);
             Ok(())
@@ -76,7 +84,7 @@ fn ask(parsed: &Args, settings: &Settings, store: &Store) -> Result<(), Failure>
                 .create(&prompt)
                 .map_err(|error| Failure::Runtime(error.to_string()))?;
             let answer = client
-                .complete(&session.turns, &prompt, settings.system_prompt.as_deref())
+                .complete(&session.turns, &prompt, system_prompt)
                 .map_err(|error| Failure::Runtime(error.to_string()))?;
             push_exchange(&mut session, &prompt, &answer);
             store
@@ -95,7 +103,7 @@ fn ask(parsed: &Args, settings: &Settings, store: &Store) -> Result<(), Failure>
                 .map_err(|error| Failure::Runtime(error.to_string()))?
                 .ok_or_else(|| Failure::Runtime(format!("session not found: {}", id)))?;
             let answer = client
-                .complete(&session.turns, &prompt, settings.system_prompt.as_deref())
+                .complete(&session.turns, &prompt, system_prompt)
                 .map_err(|error| Failure::Runtime(error.to_string()))?;
             push_exchange(&mut session, &prompt, &answer);
             if session.meta.summary.is_empty() {

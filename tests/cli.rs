@@ -106,11 +106,10 @@ impl MockProvider {
 
 struct Workspace {
     root: PathBuf,
-    config: PathBuf,
     data: PathBuf,
 }
 
-fn workspace(tag: &str, base_url: &str) -> Workspace {
+fn workspace(tag: &str) -> Workspace {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -123,27 +122,39 @@ fn workspace(tag: &str, base_url: &str) -> Workspace {
     ));
     fs::create_dir_all(&root).expect("workspace");
     let data = root.join("data");
-    let config = root.join("config.toml");
-    let text = format!(
-        "data_dir = {:?}\nactive_provider = \"deepseek\"\n\n[deepseek]\nbase_url = {:?}\nmodel = \"deepseek-chat\"\napi_key = \"test-key\"\n",
-        data, base_url
-    );
-    fs::write(&config, text).expect("config");
-    Workspace { root, config, data }
+    Workspace { root, data }
 }
 
-fn run(workspace: &Workspace, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ordis"))
-        .arg("--config")
-        .arg(&workspace.config)
-        .args(args)
+fn base_command(workspace: &Workspace) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ordis"));
+    command
         .env("HOME", &workspace.root)
         .env("XDG_CONFIG_HOME", workspace.root.join("xdg-config"))
         .env("XDG_DATA_HOME", workspace.root.join("xdg-data"))
-        .env_remove("ORDIS_CONFIG")
-        .stdin(Stdio::null())
-        .output()
-        .expect("run ordis")
+        .env("ORDIS_DATA_DIR", &workspace.data)
+        .env_remove("ORDIS_API_KEY")
+        .env_remove("ORDIS_BASE_URL")
+        .env_remove("ORDIS_MODEL")
+        .env_remove("ORDIS_SYSTEM_PROMPT")
+        .env_remove("ORDIS_TIMEOUT")
+        .stdin(Stdio::null());
+    command
+}
+
+fn run_command(workspace: &Workspace, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut command = base_command(workspace);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command.args(args).output().expect("run ordis")
+}
+
+fn provider_env(base_url: &str) -> Vec<(&str, &str)> {
+    vec![
+        ("ORDIS_BASE_URL", base_url),
+        ("ORDIS_MODEL", "deepseek-chat"),
+        ("ORDIS_API_KEY", "test-key"),
+    ]
 }
 
 fn stdout(output: &Output) -> String {
@@ -183,9 +194,9 @@ fn only_session_id(workspace: &Workspace) -> String {
 #[test]
 fn ephemeral_ask_does_not_persist() {
     let mock = MockProvider::start();
-    let workspace = workspace("ephemeral", &mock.base_url);
+    let workspace = workspace("ephemeral");
 
-    let output = run(&workspace, &["-p", "hello"]);
+    let output = run_command(&workspace, &["-p", "hello"], &provider_env(&mock.base_url));
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "pong");
     assert!(session_files(&workspace).is_empty());
@@ -196,9 +207,13 @@ fn ephemeral_ask_does_not_persist() {
 fn new_session_persists_and_reports_id() {
     let mock = MockProvider::start();
     mock.set_answer("hi there");
-    let workspace = workspace("new", &mock.base_url);
+    let workspace = workspace("new");
 
-    let output = run(&workspace, &["-p", "hello", "-s"]);
+    let output = run_command(
+        &workspace,
+        &["-p", "hello", "-s"],
+        &provider_env(&mock.base_url),
+    );
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "hi there");
     assert!(stderr(&output).contains("new session"));
@@ -217,11 +232,14 @@ fn new_session_persists_and_reports_id() {
 #[test]
 fn continue_session_sends_full_history() {
     let mock = MockProvider::start();
-    let workspace = workspace("continue", &mock.base_url);
+    let workspace = workspace("continue");
+    let envs = provider_env(&mock.base_url);
 
-    assert!(run(&workspace, &["-p", "first", "-s"]).status.success());
+    assert!(run_command(&workspace, &["-p", "first", "-s"], &envs)
+        .status
+        .success());
     let id = only_session_id(&workspace);
-    assert!(run(&workspace, &["-p", "second", "-s", &id])
+    assert!(run_command(&workspace, &["-p", "second", "-s", &id], &envs)
         .status
         .success());
 
@@ -240,10 +258,16 @@ fn continue_session_sends_full_history() {
 #[test]
 fn list_reports_index_time_and_summary() {
     let mock = MockProvider::start();
-    let workspace = workspace("list", &mock.base_url);
-    assert!(run(&workspace, &["-p", "hello", "-s"]).status.success());
+    let workspace = workspace("list");
+    assert!(run_command(
+        &workspace,
+        &["-p", "hello", "-s"],
+        &provider_env(&mock.base_url)
+    )
+    .status
+    .success());
 
-    let output = run(&workspace, &["list"]);
+    let output = run_command(&workspace, &["list"], &[]);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let body = stdout(&output);
     let line = body.lines().next().expect("list line");
@@ -255,13 +279,36 @@ fn list_reports_index_time_and_summary() {
 }
 
 #[test]
+fn list_works_without_provider_env() {
+    let mock = MockProvider::start();
+    let workspace = workspace("list-no-provider");
+    assert!(run_command(
+        &workspace,
+        &["-p", "hello", "-s"],
+        &provider_env(&mock.base_url)
+    )
+    .status
+    .success());
+
+    let output = run_command(&workspace, &["list"], &[]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(stdout(&output).contains("hello"));
+}
+
+#[test]
 fn show_prints_transcript_without_header() {
     let mock = MockProvider::start();
-    let workspace = workspace("show", &mock.base_url);
-    assert!(run(&workspace, &["-p", "hello", "-s"]).status.success());
+    let workspace = workspace("show");
+    assert!(run_command(
+        &workspace,
+        &["-p", "hello", "-s"],
+        &provider_env(&mock.base_url)
+    )
+    .status
+    .success());
     let id = only_session_id(&workspace);
 
-    let output = run(&workspace, &["-s", &id, "show"]);
+    let output = run_command(&workspace, &["-s", &id, "show"], &[]);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let body = stdout(&output);
     assert!(!body.contains("created:"));
@@ -274,10 +321,16 @@ fn show_prints_transcript_without_header() {
 #[test]
 fn session_selector_accepts_index() {
     let mock = MockProvider::start();
-    let workspace = workspace("index", &mock.base_url);
-    assert!(run(&workspace, &["-p", "hello", "-s"]).status.success());
+    let workspace = workspace("index");
+    assert!(run_command(
+        &workspace,
+        &["-p", "hello", "-s"],
+        &provider_env(&mock.base_url)
+    )
+    .status
+    .success());
 
-    let output = run(&workspace, &["-s", "1", "show"]);
+    let output = run_command(&workspace, &["-s", "1", "show"], &[]);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert!(stdout(&output).contains("hello"));
 }
@@ -285,11 +338,17 @@ fn session_selector_accepts_index() {
 #[test]
 fn delete_removes_session_with_yes() {
     let mock = MockProvider::start();
-    let workspace = workspace("delete", &mock.base_url);
-    assert!(run(&workspace, &["-p", "hello", "-s"]).status.success());
+    let workspace = workspace("delete");
+    assert!(run_command(
+        &workspace,
+        &["-p", "hello", "-s"],
+        &provider_env(&mock.base_url)
+    )
+    .status
+    .success());
     let id = only_session_id(&workspace);
 
-    let output = run(&workspace, &["-s", &id, "-y", "delete"]);
+    let output = run_command(&workspace, &["-s", &id, "-y", "delete"], &[]);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert!(stderr(&output).contains("deleted"));
     assert!(session_files(&workspace).is_empty());
@@ -298,11 +357,17 @@ fn delete_removes_session_with_yes() {
 #[test]
 fn delete_without_yes_requires_terminal() {
     let mock = MockProvider::start();
-    let workspace = workspace("delete-confirm", &mock.base_url);
-    assert!(run(&workspace, &["-p", "hello", "-s"]).status.success());
+    let workspace = workspace("delete-confirm");
+    assert!(run_command(
+        &workspace,
+        &["-p", "hello", "-s"],
+        &provider_env(&mock.base_url)
+    )
+    .status
+    .success());
     let id = only_session_id(&workspace);
 
-    let output = run(&workspace, &["-s", &id, "delete"]);
+    let output = run_command(&workspace, &["-s", &id, "delete"], &[]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(session_files(&workspace).len(), 1);
 }
@@ -311,9 +376,13 @@ fn delete_without_yes_requires_terminal() {
 fn provider_failure_does_not_persist() {
     let mock = MockProvider::start();
     mock.set_failing(true);
-    let workspace = workspace("failure", &mock.base_url);
+    let workspace = workspace("failure");
 
-    let output = run(&workspace, &["-p", "hello", "-s"]);
+    let output = run_command(
+        &workspace,
+        &["-p", "hello", "-s"],
+        &provider_env(&mock.base_url),
+    );
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("500"));
     assert!(session_files(&workspace).is_empty());
@@ -322,15 +391,54 @@ fn provider_failure_does_not_persist() {
 #[test]
 fn escapes_marker_lines_in_content() {
     let mock = MockProvider::start();
-    let workspace = workspace("escape", &mock.base_url);
+    let workspace = workspace("escape");
     let prompt = "line one\n❯\nline two";
-    assert!(run(&workspace, &["-p", prompt, "-s"]).status.success());
+    assert!(run_command(
+        &workspace,
+        &["-p", prompt, "-s"],
+        &provider_env(&mock.base_url)
+    )
+    .status
+    .success());
 
     let id = only_session_id(&workspace);
     let text = fs::read_to_string(workspace.data.join(&id)).expect("session file");
     assert!(text.contains("\\❯"));
 
-    let output = run(&workspace, &["-s", &id, "show"]);
+    let output = run_command(&workspace, &["-s", &id, "show"], &[]);
     assert!(output.status.success());
     assert!(stdout(&output).contains("line one\n❯\nline two"));
+}
+
+#[test]
+fn missing_provider_env_is_a_usage_error() {
+    let workspace = workspace("missing-provider");
+
+    let output = run_command(&workspace, &["-p", "hello"], &[]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("ORDIS_BASE_URL"));
+}
+
+#[test]
+fn options_override_environment() {
+    let mock = MockProvider::start();
+    let workspace = workspace("override");
+    let mut envs = provider_env(&mock.base_url);
+    envs.push(("ORDIS_MODEL", "env-model"));
+
+    let output = run_command(&workspace, &["--model", "flag-model", "-p", "hello"], &envs);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(mock.requests()[0]["model"], "flag-model");
+}
+
+#[test]
+fn invalid_timeout_is_a_usage_error() {
+    let mock = MockProvider::start();
+    let workspace = workspace("timeout");
+    let mut envs = provider_env(&mock.base_url);
+    envs.push(("ORDIS_TIMEOUT", "soon"));
+
+    let output = run_command(&workspace, &["-p", "hello"], &envs);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("ORDIS_TIMEOUT"));
 }

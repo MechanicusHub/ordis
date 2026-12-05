@@ -15,7 +15,12 @@ Actions:
 Options:
   -p, --prompt <TEXT>      Question text. Reads stdin when omitted and piped.
   -s, --session [ID|INDEX] Select a session. Omit the value to start a new one.
-  -c, --config <PATH>      Configuration file path.
+      --base-url <URL>     Provider endpoint. Falls back to ORDIS_BASE_URL.
+      --model <NAME>       Model name. Falls back to ORDIS_MODEL.
+      --system-prompt <TEXT>
+                           System prompt. Falls back to ORDIS_SYSTEM_PROMPT.
+      --timeout <SECONDS>  Request timeout. Falls back to ORDIS_TIMEOUT.
+      --data-dir <PATH>    Session directory. Falls back to ORDIS_DATA_DIR.
   -y, --yes                Skip the delete confirmation.
       --color              Enable ANSI colors.
   -h, --help               Print this help text.
@@ -53,7 +58,11 @@ pub struct Args {
     pub action: Action,
     pub prompt: Option<String>,
     pub session: SessionArg,
-    pub config: Option<PathBuf>,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub system_prompt: Option<String>,
+    pub timeout: Option<String>,
+    pub data_dir: Option<PathBuf>,
     pub yes: bool,
     pub color: bool,
     pub help: bool,
@@ -66,7 +75,11 @@ impl Default for Args {
             action: Action::Ask,
             prompt: None,
             session: SessionArg::Absent,
-            config: None,
+            base_url: None,
+            model: None,
+            system_prompt: None,
+            timeout: None,
+            data_dir: None,
             yes: false,
             color: false,
             help: false,
@@ -88,16 +101,32 @@ pub fn parse<I: Iterator<Item = String>>(tokens: I) -> Result<Args, String> {
             args.prompt = Some(value.to_string());
             continue;
         }
-        if let Some(value) = token.strip_prefix("--config=") {
-            args.config = Some(PathBuf::from(value));
-            continue;
-        }
         if let Some(value) = token.strip_prefix("--session=") {
             args.session = if value.is_empty() {
                 SessionArg::New
             } else {
                 SessionArg::Specified(value.to_string())
             };
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("--base-url=") {
+            args.base_url = Some(value.to_string());
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("--model=") {
+            args.model = Some(value.to_string());
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("--system-prompt=") {
+            args.system_prompt = Some(value.to_string());
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("--timeout=") {
+            args.timeout = Some(value.to_string());
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("--data-dir=") {
+            args.data_dir = Some(PathBuf::from(value));
             continue;
         }
         match token.as_str() {
@@ -111,15 +140,14 @@ pub fn parse<I: Iterator<Item = String>>(tokens: I) -> Result<Args, String> {
                     .ok_or_else(|| format!("{} requires a value", token))?;
                 args.prompt = Some(value);
             }
-            "-c" | "--config" => {
-                let value = tokens
-                    .next()
-                    .ok_or_else(|| format!("{} requires a value", token))?;
-                args.config = Some(PathBuf::from(value));
-            }
             "-s" | "--session" => {
                 args.session = take_session_value(&mut tokens);
             }
+            "--base-url" => args.base_url = Some(take_value(&mut tokens, token)?),
+            "--model" => args.model = Some(take_value(&mut tokens, token)?),
+            "--system-prompt" => args.system_prompt = Some(take_value(&mut tokens, token)?),
+            "--timeout" => args.timeout = Some(take_value(&mut tokens, token)?),
+            "--data-dir" => args.data_dir = Some(PathBuf::from(take_value(&mut tokens, token)?)),
             _ if token.starts_with('-') && token != "-" => {
                 return Err(format!("unknown option: {}", token));
             }
@@ -133,6 +161,15 @@ pub fn parse<I: Iterator<Item = String>>(tokens: I) -> Result<Args, String> {
     }
 
     Ok(args)
+}
+
+fn take_value<I: Iterator<Item = String>>(
+    tokens: &mut Peekable<I>,
+    option: String,
+) -> Result<String, String> {
+    tokens
+        .next()
+        .ok_or_else(|| format!("{} requires a value", option))
 }
 
 fn take_session_value<I: Iterator<Item = String>>(tokens: &mut Peekable<I>) -> SessionArg {
@@ -199,10 +236,35 @@ mod tests {
     }
 
     #[test]
+    fn parses_provider_options() {
+        let parsed = args(&[
+            "--base-url",
+            "https://example.test",
+            "--model",
+            "m",
+            "--system-prompt",
+            "be brief",
+            "--timeout",
+            "30",
+            "--data-dir",
+            "/tmp/sessions",
+            "-p",
+            "hi",
+        ])
+        .expect("parse");
+        assert_eq!(parsed.base_url.as_deref(), Some("https://example.test"));
+        assert_eq!(parsed.model.as_deref(), Some("m"));
+        assert_eq!(parsed.system_prompt.as_deref(), Some("be brief"));
+        assert_eq!(parsed.timeout.as_deref(), Some("30"));
+        assert_eq!(parsed.data_dir, Some(PathBuf::from("/tmp/sessions")));
+    }
+
+    #[test]
     fn rejects_unknown_tokens() {
         assert!(args(&["--nope"]).is_err());
         assert!(args(&["--prompt"]).is_err());
-        assert!(args(&["--config"]).is_err());
+        assert!(args(&["--base-url"]).is_err());
+        assert!(args(&["--timeout"]).is_err());
         assert!(args(&["bogus"]).is_err());
     }
 
@@ -214,8 +276,16 @@ mod tests {
 
     #[test]
     fn parses_long_equals_forms() {
-        let parsed = args(&["--prompt=hello world", "--color"]).expect("parse");
+        let parsed = args(&[
+            "--prompt=hello world",
+            "--model=m",
+            "--base-url=https://example.test",
+            "--color",
+        ])
+        .expect("parse");
         assert_eq!(parsed.prompt.as_deref(), Some("hello world"));
+        assert_eq!(parsed.model.as_deref(), Some("m"));
+        assert_eq!(parsed.base_url.as_deref(), Some("https://example.test"));
         assert!(parsed.color);
     }
 }

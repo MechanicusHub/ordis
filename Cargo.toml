@@ -10,7 +10,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "1"
 ureq = { version = "2.12", features = ["json"] }
 
 # Release profile tuned for the smallest binary without runtime debug metadata.
